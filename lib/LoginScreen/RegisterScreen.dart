@@ -32,16 +32,58 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
 
   bool isLoading = false;
   bool isPasswordVisible = false;
-  String? _selectedAccountType; // "adult" (18+) or "child" (<18)
+  String? _selectedAccountType; // "user" or "company"
   bool _agreedToTerms = false;
   DpdpaConsentResult? _dpdpaConsent;
+
+  // Age gate: true = 18+, false = under 18, null = not selected yet.
+  // Sent to the API as `areYou18Plus`.
+  bool? _isAdult;
+  bool _submitAttempted = false;
+
+  // Documents / assets the 18+ user owns on their name.
+  // Sent to the API as `ownedAssetsOnName`.
+  static const List<(String value, String label, IconData icon)> _assetOptions =
+      [
+        ('pan_card', 'PAN Card', Icons.credit_card_rounded),
+        ('driving_licence', 'Driving Licence', Icons.badge_outlined),
+        ('two_wheeler', 'Two Wheeler', Icons.two_wheeler_rounded),
+      ];
+  final Set<String> _selectedAssets = {};
+
+  /// Age gate applies only to "user" accounts, never to "company".
+  bool get _isUserAccount => _selectedAccountType == 'user';
+
+  /// User account + "Under 18" selected -> registered with role "child".
+  bool get _isChild => _isUserAccount && _isAdult == false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialAccountType != null) {
+    if (widget.initialAccountType == 'child') {
+      _selectedAccountType = 'user';
+      _isAdult = false;
+    } else if (widget.initialAccountType != null) {
       _selectedAccountType = widget.initialAccountType;
     }
+  }
+
+  void _onAgeSelected(bool isAdult) {
+    setState(() {
+      _isAdult = isAdult;
+      if (!isAdult) _selectedAssets.clear();
+    });
+  }
+
+  void _onAccountTypeChanged(String? value) {
+    setState(() {
+      _selectedAccountType = value;
+      if (value != 'user') {
+        // Company: no 18+ / Under 18 selection and no documents.
+        _isAdult = null;
+        _selectedAssets.clear();
+      }
+    });
   }
 
   Future<void> _selectDob(BuildContext context) async {
@@ -96,7 +138,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
             _dpdpaConsent?.consentLocationAndProfile ?? _agreedToTerms,
         initialMarketplaceConsent: _dpdpaConsent?.consentMarketplace ?? false,
         initialContactsConsent: _dpdpaConsent?.consentContacts ?? false,
-        initialParentalConsent: _selectedAccountType == 'child'
+        initialParentalConsent: _isChild
             ? (_dpdpaConsent?.parentalDeclaration ?? true)
             : (_dpdpaConsent?.parentalDeclaration ?? false),
       ),
@@ -207,7 +249,8 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                         ),
                       ),
                       SizedBox(height: 24.h),
-                      // Account Type Selector (Adult 18+ vs Child Under 18)
+
+                      // Account Type Selector (User / Company)
                       DropdownButtonFormField<String>(
                         value: _selectedAccountType,
                         isExpanded: true,
@@ -240,7 +283,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12.r),
                             borderSide: BorderSide(
-                              color: _selectedAccountType == 'child'
+                              color: _isChild
                                   ? const Color(0xFF00E676)
                                   : const Color(0xFFD4AF37),
                               width: 1.2,
@@ -269,29 +312,6 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           ),
                         ),
                         items: [
-                          DropdownMenuItem(
-                            value: 'child',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.child_care,
-                                  color: const Color(0xFF00E676),
-                                  size: 18.sp,
-                                ),
-                                SizedBox(width: 10.w),
-                                Flexible(
-                                  child: Text(
-                                    'Child (Under 18 Years - Parental Gate)',
-                                    style: TextStyle(
-                                      color: const Color(0xFF00E676),
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14.sp,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
                           DropdownMenuItem(
                             value: 'user',
                             child: Row(
@@ -328,27 +348,77 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           }
                           return null;
                         },
-                        onChanged: (value) {
-                          setState(() {
-                            _selectedAccountType = value;
-                          });
-                        },
+                        onChanged: _onAccountTypeChanged,
                       ),
                       SizedBox(height: 18.h),
 
+                      // User only: 18+ / Under 18 age gate (sent as areYou18Plus)
+                      if (_isUserAccount) ...[
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Are you 18 years or older?',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15.5.sp,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: 10.h),
+                        Row(
+                          children: [
+                            _buildAgeOption(
+                              isAdultOption: true,
+                              title: 'Yes, 18+',
+                              subtitle: 'I am 18 or older',
+                              icon: Icons.verified_user_outlined,
+                            ),
+                            SizedBox(width: 12.w),
+                            _buildAgeOption(
+                              isAdultOption: false,
+                              title: 'Under 18',
+                              subtitle: 'Parental consent needed',
+                              icon: Icons.child_care,
+                            ),
+                          ],
+                        ),
+                        if (_submitAttempted && _isAdult == null)
+                          Padding(
+                            padding: EdgeInsets.only(top: 6.h, left: 4.w),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'Please select your age group',
+                                style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontSize: 13.sp,
+                                ),
+                              ),
+                            ),
+                          ),
+                        SizedBox(height: 18.h),
+
+                        // 18+: show owned documents / assets picker
+                        if (_isAdult == true) ...[
+                          _buildOwnedAssetsSection(),
+                          SizedBox(height: 18.h),
+                        ],
+                      ],
+
                       customTextField(
                         controller: _nameConatroller,
-                        labelText: _selectedAccountType == 'child'
+                        labelText: _isChild
                             ? "Child's Full Name"
                             : 'Enter Your Name',
-                        hintText: _selectedAccountType == 'child'
+                        hintText: _isChild
                             ? "Enter child's full name"
                             : 'Enter your name',
                         prefixIcon: Icons.person,
                         keyboardType: TextInputType.name,
                         validator: (value) {
                           if (value == null || value.trim().isEmpty) {
-                            return _selectedAccountType == 'child'
+                            return _isChild
                                 ? "Please enter child's name"
                                 : 'Please enter your name';
                           }
@@ -379,17 +449,17 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
 
                       customTextField(
                         controller: _phoneConatroller,
-                        labelText: _selectedAccountType == 'child'
+                        labelText: _isChild
                             ? "Child's Phone Number (SIM Device)"
                             : 'Phone Number',
-                        hintText: _selectedAccountType == 'child'
+                        hintText: _isChild
                             ? "Enter child's mobile number"
                             : 'Enter phone number',
                         prefixIcon: Icons.call,
                         keyboardType: TextInputType.phone,
                         validator: (value) {
                           if (value == null || value.trim().isEmpty) {
-                            return _selectedAccountType == 'child'
+                            return _isChild
                                 ? "Please enter child's phone number"
                                 : 'Please enter phone number';
                           }
@@ -398,7 +468,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       ),
 
                       // If Child: show DOB, Parent/Guardian Phone input and parental consent note
-                      if (_selectedAccountType == 'child') ...[
+                      if (_isChild) ...[
                         SizedBox(height: 18.h),
                         customTextField(
                           controller: _dobController,
@@ -408,7 +478,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           readOnly: true,
                           onTap: () => _selectDob(context),
                           validator: (value) {
-                            if (_selectedAccountType == 'child') {
+                            if (_isChild) {
                               if (value == null || value.trim().isEmpty) {
                                 return "Please select child's date of birth";
                               }
@@ -424,7 +494,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           prefixIcon: Icons.family_restroom,
                           keyboardType: TextInputType.phone,
                           validator: (value) {
-                            if (_selectedAccountType == 'child') {
+                            if (_isChild) {
                               if (value == null || value.trim().isEmpty) {
                                 return "Please enter parent/guardian phone number";
                               }
@@ -615,7 +685,26 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           onPressed: isLoading
                               ? null
                               : () async {
-                                  if (!_formKey.currentState!.validate()) {
+                                  setState(() {
+                                    _submitAttempted = true;
+                                  });
+                                  final isFormValid = _formKey.currentState!
+                                      .validate();
+                                  if (!isFormValid) {
+                                    return;
+                                  }
+                                  if (_isUserAccount && _isAdult == null) {
+                                    showErrorSnackBar(
+                                      'Please select whether you are 18+ or under 18',
+                                    );
+                                    return;
+                                  }
+                                  if (_isUserAccount &&
+                                      _isAdult == true &&
+                                      _selectedAssets.isEmpty) {
+                                    showErrorSnackBar(
+                                      'Please select at least one document on your name',
+                                    );
                                     return;
                                   }
                                   if (!_agreedToTerms) {
@@ -637,16 +726,26 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                       password: _passwordController.text.trim(),
                                       name: _nameConatroller.text.trim(),
                                       phone: _phoneConatroller.text.trim(),
-                                      role: _selectedAccountType == 'child'
-                                          ? 'child'
-                                          : _selectedAccountType == 'company'
+                                      role: _selectedAccountType == 'company'
                                           ? 'company'
+                                          : _isChild
+                                          ? 'child'
                                           : 'user',
-                                      parentPhone:
-                                          _selectedAccountType == 'child'
+                                      // Not sent for company accounts
+                                      areYou18Plus: _isUserAccount
+                                          ? _isAdult
+                                          : null,
+                                      ownedAssetsOnName:
+                                          _isUserAccount && _isAdult == true
+                                          ? _assetOptions
+                                                .map((o) => o.$1)
+                                                .where(_selectedAssets.contains)
+                                                .toList()
+                                          : null,
+                                      parentPhone: _isChild
                                           ? _parentPhoneController.text.trim()
                                           : null,
-                                      dob: _selectedAccountType == 'child'
+                                      dob: _isChild
                                           ? _dobController.text.trim()
                                           : null,
                                     );
@@ -665,16 +764,12 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                                       .trim(),
                                                   phone: _phoneConatroller.text
                                                       .trim(),
-                                                  parentPhone:
-                                                      _selectedAccountType ==
-                                                          'child'
+                                                  parentPhone: _isChild
                                                       ? _parentPhoneController
                                                             .text
                                                             .trim()
                                                       : null,
-                                                  isChild:
-                                                      _selectedAccountType ==
-                                                      'child',
+                                                  isChild: _isChild,
                                                 ),
                                           ),
                                         );
@@ -755,6 +850,185 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAgeOption({
+    required bool isAdultOption,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final selected = _isAdult == isAdultOption;
+    final accent = isAdultOption
+        ? const Color(0xFFD4AF37)
+        : const Color(0xFF00E676);
+    final showError = _submitAttempted && _isAdult == null;
+
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _onAgeSelected(isAdultOption),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 14.h),
+          decoration: BoxDecoration(
+            color: selected
+                ? accent.withValues(alpha: 0.12)
+                : Colors.white.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(14.r),
+            border: Border.all(
+              color: selected
+                  ? accent
+                  : showError
+                  ? Colors.redAccent
+                  : Colors.white24,
+              width: selected ? 1.6 : 1.2,
+            ),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                selected ? Icons.check_circle_rounded : icon,
+                color: selected ? accent : Colors.white60,
+                size: 28.sp,
+              ),
+              SizedBox(height: 6.h),
+              Text(
+                title,
+                style: TextStyle(
+                  color: selected ? accent : Colors.white,
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              SizedBox(height: 2.h),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60, fontSize: 11.5.sp),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOwnedAssetsSection() {
+    const goldColor = Color(0xFFD4AF37);
+    final showError = _submitAttempted && _selectedAssets.isEmpty;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(14.r),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: showError
+              ? Colors.redAccent
+              : Colors.white.withValues(alpha: 0.12),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.folder_shared_outlined, color: goldColor, size: 20.sp),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: Text(
+                  'Documents on Your Name',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.sp,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 4.h),
+          Text(
+            'Select all documents / assets registered in your name',
+            style: TextStyle(color: Colors.white60, fontSize: 12.5.sp),
+          ),
+          SizedBox(height: 12.h),
+          for (final option in _assetOptions)
+            _buildAssetTile(option.$1, option.$2, option.$3),
+          if (showError)
+            Padding(
+              padding: EdgeInsets.only(top: 2.h, left: 2.w),
+              child: Text(
+                'Please select at least one document',
+                style: TextStyle(color: Colors.redAccent, fontSize: 13.sp),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssetTile(String value, String label, IconData icon) {
+    const greenColor = Color(0xFF00E676);
+    final selected = _selectedAssets.contains(value);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: 8.h),
+      child: GestureDetector(
+        onTap: () {
+          setState(() {
+            if (selected) {
+              _selectedAssets.remove(value);
+            } else {
+              _selectedAssets.add(value);
+            }
+          });
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
+          decoration: BoxDecoration(
+            color: selected
+                ? greenColor.withValues(alpha: 0.10)
+                : Colors.white.withValues(alpha: 0.03),
+            borderRadius: BorderRadius.circular(12.r),
+            border: Border.all(
+              color: selected
+                  ? greenColor.withValues(alpha: 0.6)
+                  : Colors.white24,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                color: selected ? greenColor : Colors.white60,
+                size: 22.sp,
+              ),
+              SizedBox(width: 12.w),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.sp,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Icon(
+                selected
+                    ? Icons.check_box_rounded
+                    : Icons.check_box_outline_blank_rounded,
+                color: selected ? greenColor : Colors.white38,
+                size: 22.sp,
+              ),
+            ],
           ),
         ),
       ),

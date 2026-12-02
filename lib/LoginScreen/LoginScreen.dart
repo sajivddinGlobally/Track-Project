@@ -180,6 +180,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (response.data!.token != null) {
           await box.put("token", response.data!.token);
         }
+        await box.delete("requiresAdultKyc");
         if (response.data!.user?.id != null) {
           await box.put("id", response.data!.user!.id);
         }
@@ -645,6 +646,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         "token",
                                         response.data!.token,
                                       );
+                                      await box.delete("requiresAdultKyc");
                                       await box.put(
                                         "id",
                                         response.data!.user!.id,

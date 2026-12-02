@@ -40,23 +40,31 @@ class Data {
     String? token;
     User? user;
     bool? requiresPayment;
+    bool? requiresParentConsent;
+    bool? requiresDocumentVerification;
 
     Data({
         this.token,
         this.user,
         this.requiresPayment,
+        this.requiresParentConsent,
+        this.requiresDocumentVerification,
     });
 
     factory Data.fromJson(Map<String, dynamic> json) => Data(
         token: json["token"],
         user: json["user"] == null ? null : User.fromJson(json["user"]),
         requiresPayment: json["requiresPayment"],
+        requiresParentConsent: json["requiresParentConsent"],
+        requiresDocumentVerification: json["requiresDocumentVerification"],
     );
 
     Map<String, dynamic> toJson() => {
         "token": token,
         "user": user?.toJson(),
         if (requiresPayment != null) "requiresPayment": requiresPayment,
+        if (requiresParentConsent != null) "requiresParentConsent": requiresParentConsent,
+        if (requiresDocumentVerification != null) "requiresDocumentVerification": requiresDocumentVerification,
     };
 }
 
@@ -69,6 +77,11 @@ class User {
     String? profileImage;
     bool? isVerified;
     bool? isProfileComplete;
+    bool? adult;
+    bool? isOver18;
+    bool? isAdultDocumentVerified;
+    List<String>? ownedAssetsOnName;
+    bool? isParentConsentApproved;
 
     User({
         this.id,
@@ -79,6 +92,11 @@ class User {
         this.profileImage,
         this.isVerified,
         this.isProfileComplete,
+        this.adult,
+        this.isOver18,
+        this.isAdultDocumentVerified,
+        this.ownedAssetsOnName,
+        this.isParentConsentApproved,
     });
 
     factory User.fromJson(Map<String, dynamic> json) => User(
@@ -90,6 +108,13 @@ class User {
         profileImage: json["profileImage"],
         isVerified: json["isVerified"],
         isProfileComplete: json["isProfileComplete"],
+        adult: json["adult"],
+        isOver18: json["isOver18"],
+        isAdultDocumentVerified: json["isAdultDocumentVerified"],
+        ownedAssetsOnName: json["ownedAssetsOnName"] == null
+            ? null
+            : List<String>.from(json["ownedAssetsOnName"].map((x) => x.toString())),
+        isParentConsentApproved: json["isParentConsentApproved"],
     );
 
     Map<String, dynamic> toJson() => {
@@ -101,5 +126,10 @@ class User {
         "profileImage": profileImage,
         "isVerified": isVerified,
         "isProfileComplete": isProfileComplete,
+        "adult": adult,
+        "isOver18": isOver18,
+        "isAdultDocumentVerified": isAdultDocumentVerified,
+        "ownedAssetsOnName": ownedAssetsOnName,
+        "isParentConsentApproved": isParentConsentApproved,
     };
 }

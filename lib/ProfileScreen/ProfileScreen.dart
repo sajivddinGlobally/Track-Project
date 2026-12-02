@@ -208,7 +208,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final isValid =
         _schoolController.text.trim().isNotEmpty &&
         _locationController.text.trim().isNotEmpty &&
-        _yearController.text.trim().isNotEmpty &&
         _mobileController.text.trim().isNotEmpty &&
         _currentAddressController.text.trim().isNotEmpty &&
         _cityController.text.trim().isNotEmpty &&
@@ -1270,19 +1269,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _buildDetailRow(
             icon: Icons.calendar_today_outlined,
             title: _isHindi
-                ? 'स्नातक / बैच वर्ष *'
-                : 'Graduation / Batch Year *',
+                ? 'स्नातक / बैच वर्ष (वैकल्पिक)'
+                : 'Graduation / Batch Year (Optional)',
             controller: _yearController,
             focusNode: _yearFocusNode,
             keyboardType: TextInputType.number,
-            validator: (val) {
-              if (val == null || val.trim().isEmpty) {
-                return _isHindi
-                    ? 'कृपया स्नातक / बैच वर्ष दर्ज करें'
-                    : 'Please enter graduation / batch year';
-              }
-              return null;
-            },
           ),
         ],
       ),
@@ -2340,7 +2331,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         profileImage: profileImageUrl,
         school: _schoolController.text.trim(),
         campusLocation: _locationController.text.trim(),
-        graduationYear: _yearController.text.trim(),
+        graduationYear: _yearController.text.trim().isNotEmpty
+            ? _yearController.text.trim()
+            : null,
         currentAddress: _currentAddressController.text.trim(),
         permanentAddress: _sameAsCurrentAddress
             ? _currentAddressController.text.trim()

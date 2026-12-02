@@ -16,6 +16,8 @@ class RegisterBodyModel {
     String? role;
     String? parentPhone;
     String? dob;
+    bool? areYou18Plus;
+    List<String>? ownedAssetsOnName;
 
     RegisterBodyModel({
         this.email,
@@ -25,6 +27,8 @@ class RegisterBodyModel {
         this.role,
         this.parentPhone,
         this.dob,
+        this.areYou18Plus,
+        this.ownedAssetsOnName,
     });
 
     factory RegisterBodyModel.fromJson(Map<String, dynamic> json) => RegisterBodyModel(
@@ -35,6 +39,10 @@ class RegisterBodyModel {
         role: json["role"],
         parentPhone: json["parentPhone"],
         dob: json["dob"],
+        areYou18Plus: json["areYou18Plus"],
+        ownedAssetsOnName: json["ownedAssetsOnName"] == null
+            ? null
+            : List<String>.from(json["ownedAssetsOnName"].map((x) => x.toString())),
     );
 
     Map<String, dynamic> toJson() => {
@@ -45,5 +53,7 @@ class RegisterBodyModel {
         if (role != null) "role": role,
         if (parentPhone != null && parentPhone!.isNotEmpty) "parentPhone": parentPhone,
         if (dob != null && dob!.isNotEmpty) "dob": dob,
+        if (areYou18Plus != null) "areYou18Plus": areYou18Plus,
+        if (ownedAssetsOnName != null) "ownedAssetsOnName": ownedAssetsOnName,
     };
 }

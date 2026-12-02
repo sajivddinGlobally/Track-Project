@@ -86,6 +86,9 @@ import '../Data/BodyModel/CreateOrderBodyModel.dart';
 import '../Data/ResponseModel/CreateOrderResModel.dart';
 import '../Data/BodyModel/VerifyPaymentBodyModel.dart';
 import '../Data/ResponseModel/VerifyPaymentResModel.dart';
+import '../Data/BodyModel/DigilockerInitiateBodyModel.dart';
+import '../Data/ResponseModel/DigilockerInitiateResModel.dart';
+import '../Data/ResponseModel/DigilockerVerifyResModel.dart';
 
 part 'ApiStateNetwork.g.dart';
 
@@ -106,6 +109,17 @@ abstract class ApiStateNetwork {
 
   @POST("/api/v1/auth/verify-otp")
   Future<OtpVerifyResModel> otp(@Body() OtpVerifyBodyModel body);
+
+  // 18+ Adult KYC via DigiLocker
+  @POST("/api/v1/kyc/digilocker/user/initiate")
+  Future<DigilockerInitiateResModel> digilockerInitiate(
+    @Body() DigilockerInitiateBodyModel body,
+  );
+
+  @GET("/api/v1/kyc/digilocker/user/sessions/{sessionId}/verify")
+  Future<DigilockerVerifyResModel> digilockerVerify(
+    @Path("sessionId") String sessionId,
+  );
 
   @POST("/api/v1/auth/forgot-password")
   Future<ForgetPasswordResModel> forgetPassword(

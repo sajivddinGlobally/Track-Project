@@ -8,6 +8,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/adapters.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:track_loved/HomeScreen/DashboardScreen.dart';
+import 'package:track_loved/LoginScreen/AdultKycScreen.dart';
 import 'package:track_loved/LoginScreen/AdultOnboardingScreen.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/LoginScreen/WaitingParentApprovalScreen.dart';
@@ -166,6 +167,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       );
     } else if (requiresAdultReconsent) {
       homeScreen = const AdultOnboardingScreen();
+    } else if (box?.get("requiresAdultKyc") == true) {
+      // 18+ user registered but DigiLocker KYC not finished/skipped yet
+      final owned = box?.get("ownedAssetsOnName");
+      homeScreen = AdultKycScreen(
+        ownedAssetsOnName: owned is List
+            ? owned.map((e) => e.toString()).toList()
+            : null,
+      );
     } else if (!_arePermissionsGranted) {
       homeScreen = const RegistrationConsentScreen();
     } else if (isProfileComplete == false) {

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:pinput/pinput.dart';
+import 'package:track_loved/LoginScreen/AdultKycScreen.dart';
 import 'package:track_loved/LoginScreen/WaitingParentApprovalScreen.dart';
 import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
@@ -388,6 +389,32 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                             await box.put("isParentConsentApproved", true);
                           }
 
+                          // 18+ user whose age isn't document-verified yet
+                          // -> DigiLocker KYC screen.
+                          final user = response.data?.user;
+                          final needsAdultKyc =
+                              !isChildRole &&
+                              effectiveRole == 'user' &&
+                              user?.isAdultDocumentVerified != true &&
+                              (response.data?.requiresDocumentVerification ==
+                                      true ||
+                                  (user?.adult == false &&
+                                      user?.isOver18 == false));
+                          await box.put("isOver18", user?.isOver18 ?? false);
+                          await box.put(
+                            "isAdultDocumentVerified",
+                            user?.isAdultDocumentVerified ?? false,
+                          );
+                          if (needsAdultKyc) {
+                            await box.put("requiresAdultKyc", true);
+                            await box.put(
+                              "ownedAssetsOnName",
+                              user?.ownedAssetsOnName ?? <String>[],
+                            );
+                          } else {
+                            await box.delete("requiresAdultKyc");
+                          }
+
                           // Sync FCM token to backend upon registration / login
                           final cachedFcm = box.get("fcm_token")?.toString();
                           if (cachedFcm != null && cachedFcm.isNotEmpty) {
@@ -410,6 +437,19 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                                         parentPhone: widget.parentPhone,
                                         childName: response.data?.user?.name,
                                       ),
+                                ),
+                                (route) => false,
+                              );
+                              return;
+                            }
+
+                            if (needsAdultKyc) {
+                              Navigator.pushAndRemoveUntil(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => AdultKycScreen(
+                                    ownedAssetsOnName: user?.ownedAssetsOnName,
+                                  ),
                                 ),
                                 (route) => false,
                               );

@@ -88,6 +88,9 @@ import '../Data/BodyModel/VerifyPaymentBodyModel.dart';
 import '../Data/ResponseModel/VerifyPaymentResModel.dart';
 import '../Data/BodyModel/LocationSharingActionBodyModel.dart';
 import '../Data/ResponseModel/LocationSharingActionResModel.dart';
+import '../Data/BodyModel/DigilockerInitiateBodyModel.dart';
+import '../Data/ResponseModel/DigilockerInitiateResModel.dart';
+import '../Data/ResponseModel/DigilockerVerifyResModel.dart';
 
 class Authservice {
   final ApiStateNetwork api;
@@ -124,6 +127,8 @@ class Authservice {
     String role = "user",
     String? parentPhone,
     String? dob,
+    bool? areYou18Plus,
+    List<String>? ownedAssetsOnName,
   }) async {
     try {
       final body = RegisterBodyModel(
@@ -134,8 +139,35 @@ class Authservice {
         role: role,
         parentPhone: parentPhone,
         dob: dob,
+        areYou18Plus: areYou18Plus,
+        ownedAssetsOnName: ownedAssetsOnName,
       );
       final response = await api.register(body);
+      return response;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// docType: "pan" | "aadhaar" | "driving_license" | "vehicle_rc"
+  Future<DigilockerInitiateResModel> digilockerInitiateData({
+    required String docType,
+    String flow = 'signin',
+  }) async {
+    try {
+      final body = DigilockerInitiateBodyModel(docType: docType, flow: flow);
+      final response = await api.digilockerInitiate(body);
+      return response;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<DigilockerVerifyResModel> digilockerVerifyData({
+    required String sessionId,
+  }) async {
+    try {
+      final response = await api.digilockerVerify(sessionId);
       return response;
     } catch (e) {
       rethrow;

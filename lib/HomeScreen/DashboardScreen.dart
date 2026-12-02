@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,6 +42,11 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   static const double _minDistanceMeters = 5;
   static const Duration _minInterval = Duration(seconds: 3);
   static const Duration _heartbeatInterval = Duration(minutes: 1);
+  // After an SOS, live location is also pushed to the SOS session
+  // (/sos/update-location) until the server ends it or this window passes.
+  static const Duration _sosTrackingWindow = Duration(hours: 2);
+  static const String _kActiveSosId = 'active_sos_id';
+  static const String _kActiveSosStartedAt = 'active_sos_started_at';
   bool _askedAlwaysPermission = false;
   bool _isStarting = false;
   Position? _lastSent;
@@ -281,16 +287,80 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
         _lastSent = pos;
         _lastSentAt = DateTime.now();
         log('[Location Heartbeat] sending ${pos.latitude}, ${pos.longitude}');
-        await ref
-            .read(authServiceProvider)
-            .updateUserLocationData(
-              latitude: pos.latitude,
-              longitude: pos.longitude,
-            );
-        log('[Location Heartbeat] sent OK');
+        try {
+          await ref
+              .read(authServiceProvider)
+              .updateUserLocationData(
+                latitude: pos.latitude,
+                longitude: pos.longitude,
+              );
+          log('[Location Heartbeat] sent OK');
+        } catch (e) {
+          log('[Location Heartbeat] FAILED: $e');
+        }
+        await _sendSosLocation(pos.latitude, pos.longitude);
       }
     } catch (e) {
       log('[Location Heartbeat] FAILED: $e');
+    }
+  }
+
+  bool _isSosActive() {
+    if (!Hive.isBoxOpen('userdata')) return false;
+    final box = Hive.box('userdata');
+    final startedAt = DateTime.tryParse(
+      box.get(_kActiveSosStartedAt)?.toString() ?? '',
+    );
+    if (startedAt == null) return false;
+    if (DateTime.now().difference(startedAt) > _sosTrackingWindow) {
+      _clearActiveSos();
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _markSosActive(String? sosId) async {
+    final box = Hive.isBoxOpen('userdata')
+        ? Hive.box('userdata')
+        : await Hive.openBox('userdata');
+    await box.put(_kActiveSosStartedAt, DateTime.now().toIso8601String());
+    if (sosId != null && sosId.isNotEmpty) {
+      await box.put(_kActiveSosId, sosId);
+    } else {
+      await box.delete(_kActiveSosId);
+    }
+  }
+
+  void _clearActiveSos() {
+    if (!Hive.isBoxOpen('userdata')) return;
+    final box = Hive.box('userdata');
+    box.delete(_kActiveSosId);
+    box.delete(_kActiveSosStartedAt);
+  }
+
+  /// Pushes the position to the active SOS session so the people who got
+  /// the alert keep seeing live movement, not just the trigger point.
+  Future<void> _sendSosLocation(double latitude, double longitude) async {
+    if (!_isSosActive()) return;
+    try {
+      await ref
+          .read(authServiceProvider)
+          .updateLocation(latitude: latitude, longitude: longitude);
+      log('[SOS Location] sent OK');
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      log('[SOS Location] update FAILED ($status): $e');
+      // A 4xx here (other than auth / rate limit) means the server has no
+      // active SOS for this user anymore, so stop sending.
+      if (status != null &&
+          status >= 400 &&
+          status < 500 &&
+          status != 401 &&
+          status != 429) {
+        _clearActiveSos();
+      }
+    } catch (e) {
+      log('[SOS Location] update FAILED: $e');
     }
   }
 
@@ -329,6 +399,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     } catch (e) {
       log('[Location] update FAILED: $e');
     }
+    await _sendSosLocation(position.latitude, position.longitude);
   }
 
   @override
@@ -1631,9 +1702,17 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
 
       final response = await ref.read(authServiceProvider).triggerSosData(body);
 
+      if (response.success == true) {
+        // Without this the SOS keeps only the trigger-time location.
+        await _markSosActive(response.data?.sosId);
+      }
+
       if (!mounted) return;
 
       if (response.success == true) {
+        // Permission may have been granted just now in the SOS flow, in which
+        // case the stream was never started.
+        if (_locationSub == null) _startLocationUpdates();
         showSuccessSnackBar(
           response.message ??
               (_isHindi
