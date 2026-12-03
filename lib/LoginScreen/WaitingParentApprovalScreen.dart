@@ -3,15 +3,16 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
-import 'package:track_loved/HomeScreen/DashboardScreen.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
-import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
-import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
-const String kSocketBaseUrl = 'https://loveable-backend-5qi0.onrender.com';
+// Must be the same backend that serves the REST API: the parent's consent
+// link is handled there, and that server emits the approval event.
+// const String kSocketBaseUrl = 'https://loveable-backend-5qi0.onrender.com';
+const String kSocketBaseUrl = 'https://api.tracklovedones.com';
+
+const String _kConsentApprovedEventPrefix = 'parent_consent_approved';
 
 class WaitingParentApprovalScreen extends StatefulWidget {
   final String childPhone;
@@ -32,18 +33,49 @@ class WaitingParentApprovalScreen extends StatefulWidget {
 
 class _WaitingParentApprovalScreenState
     extends State<WaitingParentApprovalScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   io.Socket? _socket;
   bool _isSocketConnected = false;
   bool _isApproved = false;
+
+  /// Server refused the socket (e.g. "Authentication token required").
+  bool _socketFailed = false;
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initAnimation();
     _initSocket();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from SMS / browser: make sure we are still listening.
+    if (state == AppLifecycleState.resumed &&
+        _socket != null &&
+        _socket!.disconnected &&
+        !_isApproved) {
+      log('[ParentApprovalSocket] App resumed, reconnecting...');
+      _socket!.connect();
+    }
+  }
+
+  /// Last 10 digits of a phone number ("+91 98765 43210" -> "9876543210").
+  String _last10Digits(String value) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    return digits.length > 10 ? digits.substring(digits.length - 10) : digits;
+  }
+
+  /// True for `parent_consent_approved_<phone>` in any phone format
+  /// (+91XXXXXXXXXX, 91XXXXXXXXXX, XXXXXXXXXX) matching this child.
+  bool _isApprovalEventForThisChild(String event) {
+    if (!event.startsWith(_kConsentApprovedEventPrefix)) return false;
+    final childDigits = _last10Digits(widget.childPhone);
+    if (childDigits.isEmpty) return false;
+    return _last10Digits(event) == childDigits;
   }
 
   void _initAnimation() {
@@ -62,14 +94,20 @@ class _WaitingParentApprovalScreenState
     if (cleanPhone.isEmpty) return;
 
     try {
-      final socket = io.io(
-        kSocketBaseUrl,
-        io.OptionBuilder()
-            .setTransports(['websocket'])
-            .enableAutoConnect()
-            .build(),
-      );
+      final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
+      final token = box?.get('token')?.toString() ?? '';
 
+      final builder = io.OptionBuilder()
+          .setTransports(['websocket', 'polling'])
+          // A fresh connection every time: socket_io_client otherwise hands
+          // back the cached (already disposed) socket for the same URL, which
+          // never connects again -> stuck on "Connecting to server...".
+          .enableForceNew()
+          .enableReconnection()
+          .disableAutoConnect();
+      if (token.isNotEmpty) builder.setAuth({'token': token});
+
+      final socket = io.io(kSocketBaseUrl, builder.build());
       _socket = socket;
 
       socket.onConnect((_) {
@@ -77,6 +115,16 @@ class _WaitingParentApprovalScreenState
         if (mounted) {
           setState(() {
             _isSocketConnected = true;
+            _socketFailed = false;
+          });
+        }
+      });
+
+      socket.onConnectError((error) {
+        log('[ParentApprovalSocket] Connect error: $error');
+        if (mounted) {
+          setState(() {
+            _socketFailed = true;
           });
         }
       });
@@ -90,25 +138,17 @@ class _WaitingParentApprovalScreenState
         }
       });
 
-      // Format potential phone event variants
-      final eventsToListen = <String>{};
-      eventsToListen.add('parent_consent_approved_$cleanPhone');
-
-      if (cleanPhone.startsWith('+91')) {
-        eventsToListen.add(
-          'parent_consent_approved_${cleanPhone.replaceFirst('+91', '')}',
-        );
-      } else if (cleanPhone.length == 10) {
-        eventsToListen.add('parent_consent_approved_+91$cleanPhone');
-      }
-
-      for (final event in eventsToListen) {
-        log('[ParentApprovalSocket] Subscribing to event: $event');
-        socket.on(event, (data) {
-          log('[ParentApprovalSocket] Consent Approved Event Received: $data');
+      // parent_consent_approved_<phone>, in any phone format.
+      log(
+        '[ParentApprovalSocket] Listening for '
+        '${_kConsentApprovedEventPrefix}_<${_last10Digits(cleanPhone)}>',
+      );
+      socket.onAny((event, data) {
+        log('[ParentApprovalSocket] Event "$event": $data');
+        if (_isApprovalEventForThisChild(event)) {
           _handleConsentApproved(data);
-        });
-      }
+        }
+      });
 
       socket.connect();
     } catch (e) {
@@ -122,50 +162,28 @@ class _WaitingParentApprovalScreenState
     setState(() {
       _isApproved = true;
     });
+    _socket?.disconnect();
 
-    showSuccessSnackBar('Parent Approval Received! Account Unlocked 🎉');
+    showSuccessSnackBar(
+      'Parent approved! Registration successful. Please sign in to continue.',
+    );
 
-    await Future.delayed(const Duration(milliseconds: 1200));
-
-    if (!mounted) return;
-
-    // Check permissions and profile status from Hive
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
         : await Hive.openBox('userdata');
-
     await box.put('isParentConsentApproved', true);
+    // Registration is complete: the child signs in fresh on the Login screen
+    // (also keeps the app from reopening on this screen after a restart).
+    await box.delete('token');
 
-    final isProfileComplete = box.get('isProfileComplete') == true;
-    final isLocationGranted = await Permission.location.isGranted;
-    final isContactsGranted = await Permission.contacts.isGranted;
-
+    await Future.delayed(const Duration(milliseconds: 1800));
     if (!mounted) return;
 
-    if (!isLocationGranted || !isContactsGranted) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(
-          builder: (context) => const RegistrationConsentScreen(),
-        ),
-        (route) => false,
-      );
-      return;
-    }
-
-    if (isProfileComplete) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (context) => const DynamicDashboardScreen()),
-        (route) => false,
-      );
-    } else {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (context) => const ProfileScreen()),
-        (route) => false,
-      );
-    }
+    Navigator.pushAndRemoveUntil(
+      context,
+      CupertinoPageRoute(builder: (context) => const LoginScreen()),
+      (route) => false,
+    );
   }
 
   String _formatParentPhone(String? phone) {
@@ -191,6 +209,7 @@ class _WaitingParentApprovalScreenState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pulseController.dispose();
     _socket?.clearListeners();
     _socket?.dispose();
@@ -404,16 +423,21 @@ class _WaitingParentApprovalScreenState
                           ),
                         ),
                         SizedBox(width: 8.w),
-                        Text(
-                          _isApproved
-                              ? 'Approval verified! Redirecting...'
-                              : (_isSocketConnected
-                                    ? 'Real-time approval listener active'
-                                    : 'Connecting to server...'),
-                          style: TextStyle(
-                            fontSize: 12.5.sp,
-                            color: Colors.white70,
-                            fontWeight: FontWeight.w500,
+                        Flexible(
+                          child: Text(
+                            _isApproved
+                                ? 'Registration successful! Redirecting to Sign In...'
+                                : _isSocketConnected
+                                ? 'Real-time approval listener active'
+                                : _socketFailed
+                                ? 'Live updates unavailable. Once your parent approves, tap "Back to Sign In".'
+                                : 'Connecting to server...',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5.sp,
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],
