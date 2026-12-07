@@ -172,7 +172,10 @@ class FcmNotificationService {
   }
 
   /// Displays foreground notification popup with proper channel sound & priority
-  static Future<void> showForegroundNotification(RemoteMessage message) async {
+  static Future<void> showForegroundNotification(
+    RemoteMessage message, {
+    bool skipDuplicateCheck = false,
+  }) async {
     try {
       // Check if user is authenticated: if logged out, do not show any notification or sound
       final box = Hive.isBoxOpen('userdata')
@@ -186,7 +189,7 @@ class FcmNotificationService {
         return;
       }
 
-      if (_isDuplicateMessage(message)) {
+      if (!skipDuplicateCheck && _isDuplicateMessage(message)) {
         return;
       }
 
@@ -275,8 +278,6 @@ class FcmNotificationService {
               .get('notif_selected_tone', defaultValue: 'Default Chime')
               ?.toString() ??
           'Default Chime';
-      final double soundVolume =
-          (box.get('notif_sound_volume', defaultValue: 0.8) as num).toDouble();
 
       String soundFile = 'chime';
       if (isEmergency) {
@@ -317,6 +318,7 @@ class FcmNotificationService {
             : defaultChannel.description,
         importance: isEmergency ? Importance.max : Importance.high,
         priority: isEmergency ? Priority.max : Priority.high,
+        silent: !soundEnabled,
         playSound: soundEnabled,
         sound: soundEnabled
             ? RawResourceAndroidNotificationSound(soundFile)
@@ -341,19 +343,6 @@ class FcmNotificationService {
         notificationDetails: notificationDetails,
         payload: jsonEncode(data),
       );
-
-      // Play audio ringtone in foreground
-      if (soundEnabled) {
-        try {
-          FlutterRingtonePlayer().play(
-            fromAsset: "assets/sounds/$soundFile.wav",
-            volume: soundVolume,
-            asAlarm: isEmergency,
-          );
-        } catch (e) {
-          log('[FCM] Error playing ringtone: $e');
-        }
-      }
     } catch (e) {
       log('[FCM] Error displaying foreground notification: $e');
     }
@@ -464,15 +453,17 @@ class FcmNotificationService {
         }
       }
 
-      // 1. Play audio ringtone so user hears sound even if phone is locked/in background
-      if (soundEnabled) {
+      // 1. Only use alarm ringtone player for Emergency SOS alerts so normal
+      // notifications (chat, location permissions, etc.) do not play double sound
+      // alongside the OS/local notification channel sound.
+      if (isEmergency && soundEnabled) {
         try {
           await FlutterRingtonePlayer().play(
             fromAsset: "assets/sounds/$soundFile.wav",
             volume: soundVolume,
-            asAlarm: isEmergency,
+            asAlarm: true,
           );
-          log('[FCM] Background ringtone played successfully: $soundFile');
+          log('[FCM] Background emergency ringtone played: $soundFile');
         } catch (e) {
           log('[FCM] Error playing ringtone in background: $e');
         }
@@ -482,7 +473,7 @@ class FcmNotificationService {
       // so we must show a local notification so user sees the alert in notification tray.
       if (message.notification == null && data.isNotEmpty) {
         await initializeLocalNotifications();
-        await showForegroundNotification(message);
+        await showForegroundNotification(message, skipDuplicateCheck: true);
       }
     } catch (e) {
       log('[FCM] Error in handleBackgroundMessage: $e');

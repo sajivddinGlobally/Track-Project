@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/UpdateConsentsBodyModel.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
@@ -22,6 +24,8 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
 
   // Consent Toggles
   bool _locationConsent = true;
+  bool _contactsConsent = true;
+  bool _phoneConsent = true;
   bool _marketplaceConsent = true;
   bool _analyticsConsent = false;
 
@@ -48,6 +52,10 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
 
         _locationConsent =
             box.get('consent_location_tracking', defaultValue: true) as bool;
+        _contactsConsent =
+            box.get('consent_contacts_sharing', defaultValue: true) as bool;
+        _phoneConsent =
+            box.get('consent_phone_sharing', defaultValue: true) as bool;
         _marketplaceConsent =
             box.get('consent_marketplace_jobs', defaultValue: true) as bool;
         _analyticsConsent =
@@ -71,6 +79,7 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
     try {
       final authService = ref.read(authServiceProvider);
       final profileRes = await authService.getMyProfileData();
+      final contactsGranted = await Permission.contacts.isGranted;
 
       final user = profileRes.data?.user;
       if (user != null) {
@@ -78,10 +87,19 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
         final isAdultUser = accountRole != 'child' && accountRole != 'minor';
         _isAdult = isAdultUser;
 
+        final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
         final consents = user.consents;
         if (consents != null) {
           setState(() {
             _locationConsent = consents.realTimeLocation ?? true;
+            _contactsConsent =
+                consents.contactsSharing ??
+                (box?.get('consent_contacts_sharing') as bool?) ??
+                contactsGranted;
+            _phoneConsent =
+                consents.phoneSharing ??
+                (box?.get('consent_phone_sharing') as bool?) ??
+                true;
             _marketplaceConsent = consents.jobMarketplace ?? true;
             _analyticsConsent = consents.analytics ?? false;
 
@@ -93,9 +111,10 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
         }
 
         // Cache fresh values to Hive
-        final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
         if (box != null) {
           await box.put('consent_location_tracking', _locationConsent);
+          await box.put('consent_contacts_sharing', _contactsConsent);
+          await box.put('consent_phone_sharing', _phoneConsent);
           await box.put('consent_marketplace_jobs', _marketplaceConsent);
           await box.put('consent_service_analytics', _analyticsConsent);
         }
@@ -116,6 +135,8 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
     if (_isUpdating) return;
 
     final oldLocation = _locationConsent;
+    final oldContacts = _contactsConsent;
+    final oldPhone = _phoneConsent;
     final oldMarketplace = _marketplaceConsent;
     final oldAnalytics = _analyticsConsent;
 
@@ -125,6 +146,10 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
       _updatingToggle = toggleKey;
       if (toggleKey == 'location') {
         _locationConsent = newValue;
+      } else if (toggleKey == 'contacts') {
+        _contactsConsent = newValue;
+      } else if (toggleKey == 'phone') {
+        _phoneConsent = newValue;
       } else if (toggleKey == 'marketplace') {
         _marketplaceConsent = newValue;
       } else if (toggleKey == 'analytics') {
@@ -137,20 +162,91 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
       _stopDeviceLocationTracking();
     }
 
-    try {
-      final body = UpdateConsentsBodyModel(
-        realTimeLocation: _locationConsent,
-        jobMarketplace: _marketplaceConsent,
-        analytics: _analyticsConsent,
-      );
+    // Request OS contacts permission when turning Contacts Sharing ON
+    if (toggleKey == 'contacts' && newValue) {
+      try {
+        final status = await Permission.contacts.status;
+        if (!status.isGranted) {
+          final req = await Permission.contacts.request();
+          if (!req.isGranted) {
+            if (mounted) {
+              setState(() {
+                _contactsConsent = oldContacts;
+                _isUpdating = false;
+                _updatingToggle = null;
+              });
+            }
+            showErrorSnackBar(
+              widget.isHindi
+                  ? 'कृपया डिवाइस सेटिंग्स से संपर्क (Contacts) अनुमति दें।'
+                  : 'Please allow Contacts permission from device settings.',
+            );
+            return;
+          }
+        }
+      } catch (_) {}
+    }
 
-      final authService = ref.read(authServiceProvider);
-      final response = await authService.updateConsentsData(body);
+    try {
+      final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
+      String? msg;
+
+      if (toggleKey == 'contacts' || toggleKey == 'phone') {
+        // Sync contactsSharing/phoneSharing quietly without failing if backend
+        // schema does not yet expose these optional keys.
+        final token = box?.get('token')?.toString() ?? '';
+        if (token.isNotEmpty) {
+          try {
+            final baseUrl = ref.read(dioProvider).options.baseUrl;
+            final effectiveBase = baseUrl.isNotEmpty
+                ? baseUrl
+                : 'https://api.tracklovedones.com';
+            final quietDio = Dio(
+              BaseOptions(
+                connectTimeout: const Duration(seconds: 6),
+                receiveTimeout: const Duration(seconds: 6),
+                validateStatus: (s) => s != null && s < 500,
+              ),
+            );
+            final res = await quietDio.patch(
+              '$effectiveBase/api/v1/auth/update-consents',
+              data: UpdateConsentsBodyModel(
+                realTimeLocation: _locationConsent,
+                jobMarketplace: _marketplaceConsent,
+                analytics: _analyticsConsent,
+                contactsSharing: _contactsConsent,
+                phoneSharing: _phoneConsent,
+              ).toJson(),
+              options: Options(
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+              ),
+            );
+            if (res.statusCode == 200 && res.data is Map) {
+              msg = res.data['message']?.toString();
+            }
+          } catch (_) {}
+        }
+      } else {
+        final body = UpdateConsentsBodyModel(
+          realTimeLocation: _locationConsent,
+          jobMarketplace: _marketplaceConsent,
+          analytics: _analyticsConsent,
+        );
+
+        final authService = ref.read(authServiceProvider);
+        final response = await authService.updateConsentsData(body);
+        msg = response.message;
+      }
 
       // Persist in local Hive
-      final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
       if (box != null) {
         await box.put('consent_location_tracking', _locationConsent);
+        await box.put('consent_contacts_sharing', _contactsConsent);
+        await box.put('consent_phone_sharing', _phoneConsent);
         await box.put('consent_marketplace_jobs', _marketplaceConsent);
         await box.put('consent_service_analytics', _analyticsConsent);
         await box.put(
@@ -159,17 +255,18 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
         );
       }
 
-      final msg = response.message ?? 'Consents updated successfully.';
       showSuccessSnackBar(
         widget.isHindi
             ? 'सहमति प्राथमिकताएं सफलतापूर्वक अपडेट हो गईं।'
-            : msg,
+            : (msg ?? 'Consents updated successfully.'),
       );
     } catch (error) {
       // Revert state on failure
       if (mounted) {
         setState(() {
           _locationConsent = oldLocation;
+          _contactsConsent = oldContacts;
+          _phoneConsent = oldPhone;
           _marketplaceConsent = oldMarketplace;
           _analyticsConsent = oldAnalytics;
         });
@@ -323,7 +420,56 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                       SizedBox(height: 16.h),
 
-                      // Consent 2: Job & Opportunities Marketplace
+                      // Consent 2: Contacts Sharing
+                      _buildConsentCard(
+                        icon: Icons.contacts_rounded,
+                        title: widget.isHindi
+                            ? 'संपर्क साझाकरण (Contacts Sharing)'
+                            : 'Contacts Sharing',
+                        description: widget.isHindi
+                            ? 'प्रियजनों से आसानी से जुड़ने और नेटवर्क मिलान के लिए आपके डिवाइस संपर्कों तक पहुंच की अनुमति देता है।'
+                            : 'Allows access to your contacts for easy loved-one pairing, network matching, and instant emergency alerts.',
+                        actionNote: widget.isHindi
+                            ? 'कार्रवाई: इसे बंद करने पर संपर्क सिंकिंग और मिलान तुरंत रुक जाता है।'
+                            : 'Action: Turning this off stops address-book syncing and contact matching immediately.',
+                        isActive: _contactsConsent,
+                        accentColor: const Color(0xFF00E676),
+                        isUpdating:
+                            _isUpdating && _updatingToggle == 'contacts',
+                        onChanged: (val) {
+                          _updateConsentOnToggle(
+                            toggleKey: 'contacts',
+                            newValue: val,
+                          );
+                        },
+                      ),
+                      SizedBox(height: 16.h),
+
+                      // Consent 3: Phone Number Sharing
+                      _buildConsentCard(
+                        icon: Icons.phone_in_talk_rounded,
+                        title: widget.isHindi
+                            ? 'फ़ोन नंबर साझाकरण (Phone Sharing)'
+                            : 'Phone Number Sharing',
+                        description: widget.isHindi
+                            ? 'आपके जुड़े हुए नेटवर्क सदस्यों को आपातकालीन कॉल और संपर्क के लिए आपका फ़ोन नंबर देखने की अनुमति देता है।'
+                            : 'Allows your connected network members to view your phone number for emergency calls and quick contact.',
+                        actionNote: widget.isHindi
+                            ? 'कार्रवाई: इसे बंद करने पर आपका फ़ोन नंबर नेटवर्क सदस्यों से छिप जाता है।'
+                            : 'Action: Turning this off hides your phone number sharing across the network.',
+                        isActive: _phoneConsent,
+                        accentColor: brightGold,
+                        isUpdating: _isUpdating && _updatingToggle == 'phone',
+                        onChanged: (val) {
+                          _updateConsentOnToggle(
+                            toggleKey: 'phone',
+                            newValue: val,
+                          );
+                        },
+                      ),
+                      SizedBox(height: 16.h),
+
+                      // Consent 4: Job & Opportunities Marketplace
                       if (_isAdult)
                         _buildConsentCard(
                           icon: Icons.business_center_rounded,

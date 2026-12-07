@@ -351,48 +351,6 @@ class _FontSizeSettingScreenState extends ConsumerState<FontSizeSettingScreen> {
                     ],
                   ),
                 ),
-                SizedBox(height: 12.h),
-
-                // Preview Card 2: Profile / Address Preview
-                Container(
-                  width: double.infinity,
-                  padding: EdgeInsets.all(14.r),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(14.r),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _isHindi ? 'कंपनी और प्रोफ़ाइल विवरण' : 'Corporate Identity Preview',
-                        style: GoogleFonts.outfit(
-                          fontSize: 14.sp * _fontScale,
-                          fontWeight: FontWeight.bold,
-                          color: brightGold,
-                        ),
-                      ),
-                      SizedBox(height: 6.h),
-                      Text(
-                        'SwiftLogistics India Pvt Ltd • GST: 07ABCDE1234F1Z5',
-                        style: GoogleFonts.outfit(
-                          fontSize: 13.sp * _fontScale,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      SizedBox(height: 4.h),
-                      Text(
-                        '212, BB Tower, Sector 62, Noida, Uttar Pradesh - 201301',
-                        style: GoogleFonts.outfit(
-                          fontSize: 12.sp * _fontScale,
-                          color: Colors.white60,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
                 SizedBox(height: 32.h),
 
                 // Save / Done Button

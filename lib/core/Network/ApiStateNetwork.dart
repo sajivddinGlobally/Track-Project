@@ -39,6 +39,9 @@ import '../Data/ResponseModel/uploadImageResModel.dart';
 import '../Data/ResponseModel/LocationSharingReceivedResModel.dart';
 import '../Data/BodyModel/BusinessProfileBodyModel.dart';
 import '../Data/ResponseModel/BusinessProfileResModel.dart';
+import '../Data/BodyModel/BusinessVerifyGstBodyModel.dart';
+import '../Data/BodyModel/BusinessVerifyPanBodyModel.dart';
+import '../Data/ResponseModel/BusinessVerificationResModel.dart';
 import '../Data/ResponseModel/ChatHistoryResModel.dart';
 import '../Data/BodyModel/TriggerSosBodyModel.dart';
 import '../Data/ResponseModel/TriggerSosResModel.dart';
@@ -234,6 +237,16 @@ abstract class ApiStateNetwork {
   @PATCH("/api/v1/business/profile")
   Future<BusinessProfileResModel> updateBusinessProfile(
     @Body() BusinessProfileBodyModel body,
+  );
+
+  @POST("/api/v1/business/verify-gst")
+  Future<BusinessVerificationResModel> verifyBusinessGst(
+    @Body() BusinessVerifyGstBodyModel body,
+  );
+
+  @POST("/api/v1/business/verify-pan")
+  Future<BusinessVerificationResModel> verifyBusinessPan(
+    @Body() BusinessVerifyPanBodyModel body,
   );
 
   @GET("/api/v1/network/chat/messages/{receiverId}")

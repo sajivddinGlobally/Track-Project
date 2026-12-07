@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
 import 'package:track_loved/LoginScreen/DpdpaPolicyDialog.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
@@ -149,6 +150,12 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
         _dpdpaConsent = result;
         _agreedToTerms = result.consentLocationAndProfile;
       });
+      try {
+        final box = Hive.isBoxOpen('userdata')
+            ? Hive.box('userdata')
+            : await Hive.openBox('userdata');
+        await box.put('consent_contacts_sharing', result.consentContacts);
+      } catch (_) {}
     }
   }
 

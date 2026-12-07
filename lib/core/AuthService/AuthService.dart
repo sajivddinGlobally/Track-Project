@@ -91,6 +91,9 @@ import '../Data/ResponseModel/LocationSharingActionResModel.dart';
 import '../Data/BodyModel/DigilockerInitiateBodyModel.dart';
 import '../Data/ResponseModel/DigilockerInitiateResModel.dart';
 import '../Data/ResponseModel/DigilockerVerifyResModel.dart';
+import '../Data/BodyModel/BusinessVerifyGstBodyModel.dart';
+import '../Data/BodyModel/BusinessVerifyPanBodyModel.dart';
+import '../Data/ResponseModel/BusinessVerificationResModel.dart';
 
 class Authservice {
   final ApiStateNetwork api;
@@ -531,6 +534,28 @@ class Authservice {
             e.response!.data as Map<String, dynamic>);
       }
       rethrow;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// POST /api/v1/business/verify-gst (returns a sessionId to reuse)
+  Future<BusinessVerificationResModel> verifyBusinessGstData(
+    BusinessVerifyGstBodyModel body,
+  ) async {
+    try {
+      return await api.verifyBusinessGst(body);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// POST /api/v1/business/verify-pan (pass the sessionId from verify-gst)
+  Future<BusinessVerificationResModel> verifyBusinessPanData(
+    BusinessVerifyPanBodyModel body,
+  ) async {
+    try {
+      return await api.verifyBusinessPan(body);
     } catch (e) {
       rethrow;
     }

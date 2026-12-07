@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
@@ -47,6 +48,22 @@ class _NetworkLocationPermissionsScreenState
             .fetchNextPage();
       }
     }
+  }
+
+  /// Scroll-based pagination only fires when the user can scroll. If the
+  /// loaded cards don't fill the screen yet, load the next page right away
+  /// (after layout, so maxScrollExtent is up to date).
+  void _loadMoreIfListDoesNotFillScreen(
+    NetworkLocationPermissionsState? prev,
+    NetworkLocationPermissionsState next,
+  ) {
+    final firstLoadFinished = prev?.isLoading == true && !next.isLoading;
+    final gotNewItems = next.friends.length > (prev?.friends.length ?? 0);
+    if (!(firstLoadFinished || gotNewItems)) return;
+    if (next.isLoading || next.isLoadingMore || !next.hasNextPage) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onScroll();
+    });
   }
 
   void _onSearchChanged(String val) {
@@ -260,7 +277,15 @@ class _NetworkLocationPermissionsScreenState
     final locationState = ref.watch(
       networkLocationPermissionsProvider(_searchQuery),
     );
+    ref.listen(
+      networkLocationPermissionsProvider(_searchQuery),
+      _loadMoreIfListDoesNotFillScreen,
+    );
     final friends = locationState.friends;
+    final isCompany =
+        Hive.isBoxOpen('userdata') &&
+        Hive.box('userdata').get('role')?.toString().trim().toLowerCase() ==
+            'company';
     final activeCount = friends
         .where((u) => u.sharingMyLocation == true)
         .length;
@@ -293,7 +318,9 @@ class _NetworkLocationPermissionsScreenState
         },
       ),
 
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: isCompany
+          ? null
+          : FloatingActionButton.extended(
         onPressed: _isSosLoading ? null : _sendHelpAlertToMembers,
         backgroundColor: Colors.red.shade700,
         icon: _isSosLoading
@@ -476,6 +503,9 @@ class _NetworkLocationPermissionsScreenState
                         : ListView.builder(
                             controller: _scrollController,
                             physics: const AlwaysScrollableScrollPhysics(),
+                            // Space so the last card can scroll above the
+                            // "Need Help" SOS button instead of hiding behind it
+                            padding: EdgeInsets.only(bottom: 90.h),
                             itemCount:
                                 filteredFriends.length +
                                 (locationState.isLoadingMore ? 1 : 0),

@@ -2624,7 +2624,10 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
         ),
       ),
 
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton:
+          role?.toString().trim().toLowerCase() == 'company'
+          ? null
+          : FloatingActionButton.extended(
         onPressed: _isSosLoading ? null : _sendHelpAlertToMembers,
         backgroundColor: Colors.red.shade700,
         icon: _isSosLoading

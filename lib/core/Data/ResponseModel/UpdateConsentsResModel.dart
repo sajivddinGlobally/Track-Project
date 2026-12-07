@@ -58,22 +58,32 @@ class UserConsents {
   final bool? realTimeLocation;
   final bool? jobMarketplace;
   final bool? analytics;
+  final bool? contactsSharing;
+  final bool? phoneSharing;
 
   UserConsents({
     this.realTimeLocation,
     this.jobMarketplace,
     this.analytics,
+    this.contactsSharing,
+    this.phoneSharing,
   });
 
   factory UserConsents.fromJson(Map<String, dynamic> json) => UserConsents(
         realTimeLocation: json["realTimeLocation"],
         jobMarketplace: json["jobMarketplace"],
         analytics: json["analytics"],
+        contactsSharing:
+            json["contactsSharing"] ?? json["contacts"] ?? json["contactsConsent"],
+        phoneSharing:
+            json["phoneSharing"] ?? json["phone"] ?? json["phoneConsent"],
       );
 
   Map<String, dynamic> toJson() => {
         "realTimeLocation": realTimeLocation,
         "jobMarketplace": jobMarketplace,
         "analytics": analytics,
+        if (contactsSharing != null) "contactsSharing": contactsSharing,
+        if (phoneSharing != null) "phoneSharing": phoneSharing,
       };
 }

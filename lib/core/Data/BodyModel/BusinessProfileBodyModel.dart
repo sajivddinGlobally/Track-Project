@@ -13,6 +13,9 @@ class BusinessProfileBodyModel {
     String? companyType;
     String? gstNumber;
     String? companyPanNumber;
+    String? cinNumber; // optional
+    /// sessionId from verify-gst / verify-pan; omitted when not verified
+    String? verificationSessionId;
     String? registeredCorporateAddress;
     String? officialWebsite;
     String? companyEmail;
@@ -30,6 +33,8 @@ class BusinessProfileBodyModel {
         this.companyType,
         this.gstNumber,
         this.companyPanNumber,
+        this.cinNumber,
+        this.verificationSessionId,
         this.registeredCorporateAddress,
         this.officialWebsite,
         this.companyEmail,
@@ -48,6 +53,8 @@ class BusinessProfileBodyModel {
         companyType: json["companyType"],
         gstNumber: json["gstNumber"],
         companyPanNumber: json["companyPanNumber"],
+        cinNumber: json["cinNumber"],
+        verificationSessionId: json["verificationSessionId"],
         registeredCorporateAddress: json["registeredCorporateAddress"],
         officialWebsite: json["officialWebsite"],
         companyEmail: json["companyEmail"],
@@ -66,6 +73,9 @@ class BusinessProfileBodyModel {
         "companyType": companyType,
         "gstNumber": gstNumber,
         "companyPanNumber": companyPanNumber,
+        if (cinNumber?.trim().isNotEmpty == true) "cinNumber": cinNumber,
+        if (verificationSessionId?.trim().isNotEmpty == true)
+            "verificationSessionId": verificationSessionId,
         "registeredCorporateAddress": registeredCorporateAddress,
         "officialWebsite": officialWebsite,
         "companyEmail": companyEmail,

@@ -548,6 +548,96 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
   String _selectedType = 'All'; // 'All', 'pdf', 'video'
   bool _isDisclaimerExpanded = false;
 
+  // List shows 10 items at first; "Load More" reveals 10 more each tap.
+  static const int _pageSize = 10;
+  int _visibleCount = _pageSize;
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _clearAllFilters() {
+    setState(() {
+      _selectedSection = 'All';
+      _selectedState = 'All';
+      _selectedType = 'All';
+      _searchQuery = '';
+      _searchController.clear();
+      _visibleCount = _pageSize;
+    });
+  }
+
+  static String _typeOf(LawContentItem item) =>
+      item.type?.toLowerCase().trim() ?? '';
+
+  /// PDF link: `pdfUrl`, else `url` for PDF / "both" items and older uploads.
+  static String? _pdfLinkOf(LawContentItem item) {
+    final pdfUrl = item.pdfUrl?.trim() ?? '';
+    if (pdfUrl.isNotEmpty) return pdfUrl;
+    final url = item.url?.trim() ?? '';
+    if (url.isEmpty) return null;
+    final type = _typeOf(item);
+    final urlIsPdf =
+        url.toLowerCase().contains('.pdf') || url.contains('/raw/upload/');
+    return (type == 'pdf' || type == 'both' || urlIsPdf) ? url : null;
+  }
+
+  /// Video link: `videoUrl`, else `url` for video items and older uploads.
+  static String? _videoLinkOf(LawContentItem item) {
+    final videoUrl = item.videoUrl?.trim() ?? '';
+    if (videoUrl.isNotEmpty) return videoUrl;
+    final type = _typeOf(item);
+    // For "pdf" and "both", `url` holds the PDF, not the video
+    if (type == 'pdf' || type == 'both') return null;
+    final url = item.url?.trim() ?? '';
+    if (url.isEmpty || url == _pdfLinkOf(item)) return null;
+    return url;
+  }
+
+  static bool _hasPdf(LawContentItem item) {
+    final type = _typeOf(item);
+    return type == 'pdf' || type == 'both' || _pdfLinkOf(item) != null;
+  }
+
+  static bool _hasVideo(LawContentItem item) {
+    final type = _typeOf(item);
+    return type == 'video' ||
+        type == 'both' ||
+        _videoLinkOf(item) != null ||
+        !_hasPdf(item); // older items without a PDF were always videos
+  }
+
+  /// Lowercases and drops spaces/punctuation so "BNS 318", "bns-318" and
+  /// "BNS318" all match each other. Devanagari letters are kept for Hindi.
+  static String _normalizeForSearch(String? value) =>
+      (value ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9ऀ-ॿ]+'), '');
+
+  /// Every word typed in the search box must appear somewhere on the card
+  /// (title, act, section, category, state, description or media type).
+  bool _matchesSearch(LawContentItem item) {
+    final haystack = [
+      item.title,
+      item.lawModule,
+      item.act,
+      item.section,
+      item.category,
+      (item.state?.trim().isNotEmpty == true) ? item.state : 'Central',
+      item.description,
+      item.type,
+      if (_hasPdf(item)) 'Case Study PDF केस स्टडी',
+      if (_hasVideo(item)) 'Legal Video कानूनी वीडियो',
+    ].map(_normalizeForSearch).join('|');
+
+    final words = _searchQuery
+        .split(RegExp(r'\s+'))
+        .map(_normalizeForSearch)
+        .where((w) => w.isNotEmpty);
+    return words.every(haystack.contains);
+  }
+
   final List<String> _stateOptions = [
     'All',
     'Central',
@@ -562,32 +652,34 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
     'Karnataka',
   ];
 
-  final List<Map<String, String>> _sectionOptions = [
-    {
-      'key': 'All',
-      'labelEn': 'All Sections',
-      'labelHi': 'सभी खंड',
-      'icon': '📚',
-    },
-    {
-      'key': 'Section A',
-      'labelEn': 'Section A: Constitutional',
-      'labelHi': 'खंड क: संवैधानिक',
-      'icon': '🏛️',
-    },
-    {
-      'key': 'Section B',
-      'labelEn': 'Section B: Criminal & Security',
-      'labelHi': 'खंड ख: आपराधिक व सुरक्षा',
-      'icon': '⚖️',
-    },
-    {
-      'key': 'Section C',
-      'labelEn': 'Section C: Commerce & Labor',
-      'labelHi': 'खंड ग: वाणिज्य व श्रम',
-      'icon': '💼',
-    },
-  ];
+  /// Section shown on a card: `section`, falling back to `category`.
+  static String _sectionOf(LawContentItem item) {
+    final sec = item.section?.trim() ?? '';
+    return sec.isNotEmpty ? sec : (item.category?.trim() ?? '');
+  }
+
+  /// Unique section names in the API data, for the Section dropdown.
+  /// "Section A/B/C..." come first, then any other admin-created sections.
+  List<String> _sectionNamesFrom(List<LawContentItem> items) {
+    final byKey = <String, String>{};
+    for (final item in items) {
+      final name = _sectionOf(item);
+      if (name.isNotEmpty) byKey.putIfAbsent(name.toLowerCase(), () => name);
+    }
+    final names = byKey.values.toList()
+      ..sort((a, b) {
+        final aRank = a.toLowerCase().startsWith('section ') ? 0 : 1;
+        final bRank = b.toLowerCase().startsWith('section ') ? 0 : 1;
+        if (aRank != bRank) return aRank - bRank;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
+    // Keep the current choice valid even if a refresh removed that section
+    if (_selectedSection != 'All' &&
+        !byKey.containsKey(_selectedSection.toLowerCase())) {
+      names.add(_selectedSection);
+    }
+    return names;
+  }
 
   Future<void> _openPdfUrl(String? urlString) async {
     if (urlString == null || urlString.trim().isEmpty) {
@@ -625,16 +717,14 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
   Widget build(BuildContext context) {
     final lawAsync = ref.watch(getLawProvider);
     final List<LawContentItem> allItems = lawAsync.value?.data ?? [];
+    final sectionNames = _sectionNamesFrom(allItems);
 
     // Filter dynamic admin uploads based on user selections
     final filteredItems = allItems.where((item) {
-      // 1. Section Filter (matching Section A, Section B, Section C from Admin)
-      if (_selectedSection != 'All') {
-        final sec = '${item.section ?? ''} ${item.category ?? ''}'
-            .toLowerCase();
-        if (!sec.contains(_selectedSection.toLowerCase())) {
-          return false;
-        }
+      // 1. Section Filter (exact section chosen from the dropdown)
+      if (_selectedSection != 'All' &&
+          _sectionOf(item).toLowerCase() != _selectedSection.toLowerCase()) {
+        return false;
       }
 
       // 2. State Filter (Central, Delhi, Rajasthan, etc.)
@@ -645,41 +735,26 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
         }
       }
 
-      // 3. Media Type Filter (PDF vs Video)
-      if (_selectedType == 'pdf') {
-        final isPdf =
-            (item.type?.toLowerCase() == 'pdf') ||
-            (item.url != null && item.url!.toLowerCase().contains('.pdf')) ||
-            (item.url != null && item.url!.contains('/raw/upload/'));
-        if (!isPdf) return false;
-      } else if (_selectedType == 'video') {
-        final isVid =
-            (item.type?.toLowerCase() == 'video') ||
-            (item.url != null &&
-                (item.url!.contains('youtu.be') ||
-                    item.url!.contains('youtube.com')));
-        if (!isVid) return false;
+      // 3. Media Type Filter (PDF vs Video); "both" items appear in each
+      if (_selectedType == 'pdf' && !_hasPdf(item)) {
+        return false;
+      } else if (_selectedType == 'video' && !_hasVideo(item)) {
+        return false;
       }
 
       // 4. Search Filter
-      if (_searchQuery.isNotEmpty) {
-        final q = _searchQuery.toLowerCase();
-        final t = (item.title ?? '').toLowerCase();
-        final m = (item.lawModule ?? '').toLowerCase();
-        final s = (item.section ?? '').toLowerCase();
-        final st = (item.state ?? '').toLowerCase();
-        final d = (item.description ?? '').toLowerCase();
-        if (!t.contains(q) &&
-            !m.contains(q) &&
-            !s.contains(q) &&
-            !st.contains(q) &&
-            !d.contains(q)) {
-          return false;
-        }
+      if (_searchQuery.isNotEmpty && !_matchesSearch(item)) {
+        return false;
       }
 
       return true;
     }).toList();
+
+    // Pagination: show only the first _visibleCount filtered items
+    final shownCount = filteredItems.length < _visibleCount
+        ? filteredItems.length
+        : _visibleCount;
+    final remainingCount = filteredItems.length - shownCount;
 
     final hasActiveFilters =
         _selectedSection != 'All' ||
@@ -888,48 +963,16 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
             ),
 
             // -------------------------------------------------------------
-            // SECTION SYLLABUS FILTER CHIPS (Section A, B, C matching Admin)
+            // SECTION FILTER: "All Act" chip + Section dropdown (from API data)
             // -------------------------------------------------------------
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            Padding(
+              padding: EdgeInsets.only(bottom: 6.h),
               child: Row(
-                children: _sectionOptions.map((sec) {
-                  final isSelected = _selectedSection == sec['key'];
-                  return Padding(
-                    padding: EdgeInsets.only(right: 6.w, bottom: 6.h),
-                    child: FilterChip(
-                      label: Text(
-                        '${sec['icon']} ${_isHindi ? sec['labelHi'] : sec['labelEn']}',
-                      ),
-                      labelStyle: TextStyle(
-                        color: isSelected
-                            ? const Color(0xFF002E29)
-                            : Colors.white,
-                        fontWeight: isSelected
-                            ? FontWeight.bold
-                            : FontWeight.w500,
-                        fontSize: 11.sp,
-                      ),
-                      selected: isSelected,
-                      selectedColor: const Color(0xFFD4AF37),
-                      backgroundColor: const Color(0xFF0F3D38),
-                      side: BorderSide(
-                        color: isSelected
-                            ? const Color(0xFFD4AF37)
-                            : const Color(0xFFD4AF37).withValues(alpha: 0.35),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16.r),
-                      ),
-                      showCheckmark: false,
-                      onSelected: (val) {
-                        setState(() {
-                          _selectedSection = sec['key']!;
-                        });
-                      },
-                    ),
-                  );
-                }).toList(),
+                children: [
+                  _buildAllActChip(),
+                  SizedBox(width: 8.w),
+                  Expanded(child: _buildSectionDropdown(sectionNames)),
+                ],
               ),
             ),
 
@@ -944,9 +987,13 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                   child: SizedBox(
                     height: 38.h,
                     child: TextField(
+                      controller: _searchController,
+                      textInputAction: TextInputAction.search,
+                      onTapOutside: (_) => FocusScope.of(context).unfocus(),
                       onChanged: (val) {
                         setState(() {
                           _searchQuery = val.trim();
+                          _visibleCount = _pageSize;
                         });
                       },
                       style: TextStyle(
@@ -968,6 +1015,26 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                           size: 16.sp,
                         ),
                         prefixIconConstraints: BoxConstraints(
+                          minWidth: 28.w,
+                          minHeight: 28.h,
+                        ),
+                        suffixIcon: _searchController.text.isEmpty
+                            ? null
+                            : GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    _searchController.clear();
+                                    _searchQuery = '';
+                                    _visibleCount = _pageSize;
+                                  });
+                                },
+                                child: Icon(
+                                  Icons.close,
+                                  color: Colors.black45,
+                                  size: 16.sp,
+                                ),
+                              ),
+                        suffixIconConstraints: BoxConstraints(
                           minWidth: 28.w,
                           minHeight: 28.h,
                         ),
@@ -1033,6 +1100,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                           if (val != null) {
                             setState(() {
                               _selectedState = val;
+                              _visibleCount = _pageSize;
                             });
                           }
                         },
@@ -1088,6 +1156,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                           if (val != null) {
                             setState(() {
                               _selectedType = val;
+                              _visibleCount = _pageSize;
                             });
                           }
                         },
@@ -1107,8 +1176,8 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
               children: [
                 Text(
                   _isHindi
-                      ? '${filteredItems.length} अध्ययन सामग्री उपलब्ध (कुल: ${allItems.length})'
-                      : 'Showing ${filteredItems.length} of ${allItems.length} legal materials',
+                      ? '${filteredItems.length} में से $shownCount अध्ययन सामग्री'
+                      : 'Showing $shownCount of ${filteredItems.length} legal materials',
                   style: TextStyle(
                     color: const Color(0xFFD4AF37),
                     fontSize: 11.sp,
@@ -1117,14 +1186,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                 ),
                 if (hasActiveFilters)
                   InkWell(
-                    onTap: () {
-                      setState(() {
-                        _selectedSection = 'All';
-                        _selectedState = 'All';
-                        _selectedType = 'All';
-                        _searchQuery = '';
-                      });
-                    },
+                    onTap: _clearAllFilters,
                     child: Text(
                       _isHindi ? 'फ़िल्टर रीसेट करें ↺' : 'Reset Filters ↺',
                       style: TextStyle(
@@ -1225,14 +1287,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                                     backgroundColor: const Color(0xFFD4AF37),
                                     foregroundColor: const Color(0xFF002E29),
                                   ),
-                                  onPressed: () {
-                                    setState(() {
-                                      _selectedSection = 'All';
-                                      _selectedState = 'All';
-                                      _selectedType = 'All';
-                                      _searchQuery = '';
-                                    });
-                                  },
+                                  onPressed: _clearAllFilters,
                                   child: Text(
                                     _isHindi
                                         ? 'सभी फ़िल्टर साफ़ करें'
@@ -1248,10 +1303,15 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
 
                     return ListView.builder(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      itemCount: filteredItems.length,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      // +1 slot at the end for the "Load More" button
+                      itemCount: shownCount + (remainingCount > 0 ? 1 : 0),
                       itemBuilder: (context, index) {
-                        final item = filteredItems[index];
-                        return _buildLawItemCard(item);
+                        if (index == shownCount) {
+                          return _buildLoadMoreButton(remainingCount);
+                        }
+                        return _buildLawItemCard(filteredItems[index]);
                       },
                     );
                   },
@@ -1264,12 +1324,218 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
     );
   }
 
+  void _selectSection(String section) {
+    setState(() {
+      _selectedSection = section;
+      _visibleCount = _pageSize;
+    });
+  }
+
+  /// "All Act" chip: clears the section filter (same as "All Section").
+  Widget _buildAllActChip() {
+    final isSelected = _selectedSection == 'All';
+    return FilterChip(
+      label: Text('📚 ${_isHindi ? 'सभी अधिनियम' : 'All Act'}'),
+      labelStyle: TextStyle(
+        color: isSelected ? const Color(0xFF002E29) : Colors.white,
+        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+        fontSize: 11.sp,
+      ),
+      selected: isSelected,
+      selectedColor: const Color(0xFFD4AF37),
+      backgroundColor: const Color(0xFF0F3D38),
+      side: BorderSide(
+        color: isSelected
+            ? const Color(0xFFD4AF37)
+            : const Color(0xFFD4AF37).withValues(alpha: 0.35),
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
+      showCheckmark: false,
+      onSelected: (_) => _selectSection('All'),
+    );
+  }
+
+  /// Section dropdown: "All Section" on top, then every section in the data.
+  Widget _buildSectionDropdown(List<String> sectionNames) {
+    final isFiltered = _selectedSection != 'All';
+    final allLabel = _isHindi ? 'सभी खंड' : 'All Section';
+    final values = ['All', ...sectionNames];
+    final closedTextColor = isFiltered ? const Color(0xFF002E29) : Colors.white;
+
+    return Container(
+      height: 36.h,
+      padding: EdgeInsets.only(left: 12.w, right: 4.w),
+      decoration: BoxDecoration(
+        color: isFiltered ? const Color(0xFFD4AF37) : const Color(0xFF0F3D38),
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(
+          color: isFiltered
+              ? const Color(0xFFD4AF37)
+              : const Color(0xFFD4AF37).withValues(alpha: 0.35),
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _selectedSection,
+          isExpanded: true,
+          dropdownColor: const Color(0xFF0F3D38),
+          borderRadius: BorderRadius.circular(12.r),
+          menuMaxHeight: 380.h,
+          icon: Icon(
+            Icons.arrow_drop_down,
+            color: isFiltered
+                ? const Color(0xFF002E29)
+                : const Color(0xFFD4AF37),
+            size: 20.sp,
+          ),
+          // Closed state: single line with ellipsis for long section names
+          selectedItemBuilder: (context) => values.map((v) {
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '⚖️ ${v == 'All' ? allLabel : v}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: closedTextColor,
+                  fontSize: 11.sp,
+                  fontWeight: isFiltered ? FontWeight.bold : FontWeight.w500,
+                ),
+              ),
+            );
+          }).toList(),
+          items: values.map((v) {
+            final isSelected = v == _selectedSection;
+            return DropdownMenuItem<String>(
+              value: v,
+              child: Text(
+                v == 'All' ? allLabel : v,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isSelected ? const Color(0xFFD4AF37) : Colors.white,
+                  fontSize: 11.5.sp,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                ),
+              ),
+            );
+          }).toList(),
+          onChanged: (val) {
+            if (val != null) _selectSection(val);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// "Load More" button shown after the visible cards; reveals 10 more items.
+  Widget _buildLoadMoreButton(int remaining) {
+    return Padding(
+      padding: EdgeInsets.only(top: 4.h, bottom: 24.h),
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: () {
+            setState(() => _visibleCount += _pageSize);
+          },
+          icon: Icon(Icons.expand_more, size: 18.sp),
+          label: Text(
+            _isHindi
+                ? 'और देखें ($remaining बाकी)'
+                : 'Load More ($remaining remaining)',
+          ),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: const Color(0xFFD4AF37),
+            backgroundColor: const Color(0xFF0F3D38),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
+            padding: EdgeInsets.symmetric(horizontal: 22.w, vertical: 10.h),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20.r),
+            ),
+            textStyle: TextStyle(
+              fontSize: 12.5.sp,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Red "View Case Study PDF" button. `compact` = half-width (type "both").
+  Widget _buildPdfButton(LawContentItem item, {bool compact = false}) {
+    return _buildMediaButton(
+      color: const Color(0xFFDC2626),
+      icon: Icons.picture_as_pdf,
+      label: _isHindi
+          ? (compact ? 'केस स्टडी PDF खोलें' : '📄 केस स्टडी PDF खोलें')
+          : (compact ? 'View Case Study PDF' : '📄 View Case Study PDF'),
+      compact: compact,
+      onPressed: () => _openPdfUrl(_pdfLinkOf(item) ?? item.url),
+    );
+  }
+
+  /// Blue "Watch Explainer Video" button. `compact` = half-width.
+  Widget _buildVideoButton(LawContentItem item, {bool compact = false}) {
+    return _buildMediaButton(
+      color: const Color(0xFF0F4C81),
+      icon: Icons.play_circle_fill,
+      label: _isHindi
+          ? (compact ? 'कानूनी वीडियो देखें' : '🎬 कानूनी वीडियो देखें')
+          : (compact ? 'Watch Explainer Video' : '🎬 Watch Explainer Video'),
+      compact: compact,
+      onPressed: () => LegalMediaRedirectHelper.launchLegalMedia(
+        context: context,
+        urlString: _videoLinkOf(item) ?? item.url,
+        isHindi: _isHindi,
+      ),
+    );
+  }
+
+  Widget _buildMediaButton({
+    required Color color,
+    required IconData icon,
+    required String label,
+    required bool compact,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      // Half-width buttons get room for a 2-line label
+      height: compact ? 44.h : 38.h,
+      child: ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 8.w : 16.w),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8.r),
+          ),
+        ),
+        icon: Icon(icon, color: Colors.white, size: compact ? 15.sp : 17.sp),
+        // ElevatedButton.icon already wraps the label in Flexible
+        label: Text(
+          label,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: compact ? 11.sp : 12.sp,
+            fontWeight: FontWeight.bold,
+            height: 1.15,
+          ),
+        ),
+        onPressed: onPressed,
+      ),
+    );
+  }
+
   /// Clean, readable Card for each uploaded PDF / Video
   Widget _buildLawItemCard(LawContentItem item) {
-    final isPdf =
-        (item.type?.toLowerCase() == 'pdf') ||
-        (item.url != null && item.url!.toLowerCase().contains('.pdf')) ||
-        (item.url != null && item.url!.contains('/raw/upload/'));
+    final hasPdf = _hasPdf(item);
+    final hasVideo = _hasVideo(item);
+    final isBoth = hasPdf && hasVideo; // type "both": PDF + video together
+    final isPdf = hasPdf && !hasVideo;
 
     final title = item.title?.trim().isNotEmpty == true
         ? item.title!.trim()
@@ -1277,13 +1543,9 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
 
     final module = item.lawModule?.trim().isNotEmpty == true
         ? item.lawModule!.trim()
-        : '';
+        : (item.act?.trim() ?? '');
 
-    final sectionName = item.section?.trim().isNotEmpty == true
-        ? item.section!.trim()
-        : (item.category?.trim().isNotEmpty == true
-              ? item.category!.trim()
-              : '');
+    final sectionName = _sectionOf(item);
 
     final stateName = item.state?.trim().isNotEmpty == true
         ? item.state!.trim()
@@ -1297,7 +1559,11 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12.r),
         side: BorderSide(
-          color: isPdf ? const Color(0xFFFCA5A5) : const Color(0xFF93C5FD),
+          color: isBoth
+              ? const Color(0xFFC4B5FD)
+              : isPdf
+              ? const Color(0xFFFCA5A5)
+              : const Color(0xFF93C5FD),
           width: 1.2,
         ),
       ),
@@ -1316,7 +1582,9 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                 Container(
                   padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
                   decoration: BoxDecoration(
-                    color: isPdf
+                    color: isBoth
+                        ? const Color(0xFF6D28D9)
+                        : isPdf
                         ? const Color(0xFFDC2626)
                         : const Color(0xFF0F4C81),
                     borderRadius: BorderRadius.circular(6.r),
@@ -1325,13 +1593,19 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        isPdf ? Icons.picture_as_pdf : Icons.play_circle_fill,
+                        isBoth
+                            ? Icons.video_library
+                            : isPdf
+                            ? Icons.picture_as_pdf
+                            : Icons.play_circle_fill,
                         color: Colors.white,
                         size: 13.sp,
                       ),
                       SizedBox(width: 4.w),
                       Text(
-                        isPdf
+                        isBoth
+                            ? (_isHindi ? 'PDF + वीडियो' : 'PDF + Video')
+                            : isPdf
                             ? (_isHindi ? 'केस स्टडी PDF' : 'Case Study PDF')
                             : (_isHindi ? 'कानूनी वीडियो' : 'Legal Video'),
                         style: TextStyle(
@@ -1466,69 +1740,20 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
 
             Divider(height: 12.h, color: Colors.grey.shade200),
 
-            // Direct Action Button
-            SizedBox(
-              width: double.infinity,
-              height: 38.h,
-              child: isPdf
-                  ? ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFDC2626),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8.r),
-                        ),
-                      ),
-                      icon: Icon(
-                        Icons.picture_as_pdf,
-                        color: Colors.white,
-                        size: 16.sp,
-                      ),
-                      label: Text(
-                        _isHindi
-                            ? '📄 केस स्टडी PDF खोलें'
-                            : '📄 View Case Study PDF',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.sp,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: () => _openPdfUrl(item.url),
-                    )
-                  : ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F4C81),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8.r),
-                        ),
-                      ),
-                      icon: Icon(
-                        Icons.play_circle_fill,
-                        color: Colors.white,
-                        size: 18.sp,
-                      ),
-                      label: Text(
-                        _isHindi
-                            ? '🎬 कानूनी वीडियो देखें'
-                            : '🎬 Watch Explainer Video',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.sp,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: () =>
-                          LegalMediaRedirectHelper.launchLegalMedia(
-                            context: context,
-                            urlString: item.url,
-                            isHindi: _isHindi,
-                          ),
-                    ),
-            ),
+            // Action buttons: "both" -> PDF + Video side by side (50% / 50%)
+            if (isBoth)
+              Row(
+                children: [
+                  Expanded(child: _buildPdfButton(item, compact: true)),
+                  SizedBox(width: 8.w),
+                  Expanded(child: _buildVideoButton(item, compact: true)),
+                ],
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: isPdf ? _buildPdfButton(item) : _buildVideoButton(item),
+              ),
           ],
         ),
       ),
@@ -2090,16 +2315,6 @@ class _ChildSandboxVideoPlayerScreenState
   }
 }
 
-
-
-
-
-
-
-
-
-
-
 // import 'dart:convert';
 // import 'dart:developer';
 
@@ -2507,7 +2722,7 @@ class _ChildSandboxVideoPlayerScreenState
 //                                     fontSize: 11.5.sp,
 //                                     color: Colors.black87,
 //                                     fontWeight: FontWeight.w500,
-//                                   ), 
+//                                   ),
 //                                 ),
 //                               ),
 //                             ],
@@ -4400,10 +4615,10 @@ class _ChildSandboxVideoPlayerScreenState
 // </head>
 // <body>
 //   <div class="video-container">
-//     <iframe 
-//       src="https://www.youtube-nocookie.com/embed/$effectiveVideoId?rel=0&modestbranding=1&controls=1&iv_load_policy=3&playsinline=1" 
+//     <iframe
+//       src="https://www.youtube-nocookie.com/embed/$effectiveVideoId?rel=0&modestbranding=1&controls=1&iv_load_policy=3&playsinline=1"
 //       referrerpolicy="strict-origin-when-cross-origin"
-//       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
+//       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
 //       allowfullscreen>
 //     </iframe>
 //   </div>

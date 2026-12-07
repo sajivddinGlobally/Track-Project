@@ -104,6 +104,13 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
           statuses[Permission.contacts]?.isPermanentlyDenied ?? false;
 
       if (isLocationGranted && isContactsGranted) {
+        try {
+          final box = Hive.isBoxOpen('userdata')
+              ? Hive.box('userdata')
+              : await Hive.openBox('userdata');
+          await box.put('consent_contacts_sharing', true);
+          await box.put('consent_phone_sharing', true);
+        } catch (_) {}
         if (mounted) {
           showSuccessSnackBar(
             "All mandatory permissions granted successfully.",
