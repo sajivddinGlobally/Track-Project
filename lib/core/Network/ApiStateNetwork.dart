@@ -413,4 +413,5 @@ abstract class ApiStateNetwork {
   Future<VerifyPaymentResModel> verifyPayment(
     @Body() VerifyPaymentBodyModel body,
   );
+  
 }
