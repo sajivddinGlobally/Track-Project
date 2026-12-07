@@ -49,6 +49,22 @@ class _NetworkLocationPermissionsScreenState
     }
   }
 
+  /// Scroll-based pagination only fires when the user can scroll. If the
+  /// loaded cards don't fill the screen yet, load the next page right away
+  /// (after layout, so maxScrollExtent is up to date).
+  void _loadMoreIfListDoesNotFillScreen(
+    NetworkLocationPermissionsState? prev,
+    NetworkLocationPermissionsState next,
+  ) {
+    final firstLoadFinished = prev?.isLoading == true && !next.isLoading;
+    final gotNewItems = next.friends.length > (prev?.friends.length ?? 0);
+    if (!(firstLoadFinished || gotNewItems)) return;
+    if (next.isLoading || next.isLoadingMore || !next.hasNextPage) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onScroll();
+    });
+  }
+
   void _onSearchChanged(String val) {
     _debounceTimer?.cancel();
     _debounceTimer = Timer(const Duration(milliseconds: 350), () {
@@ -259,6 +275,10 @@ class _NetworkLocationPermissionsScreenState
   Widget build(BuildContext context) {
     final locationState = ref.watch(
       networkLocationPermissionsProvider(_searchQuery),
+    );
+    ref.listen(
+      networkLocationPermissionsProvider(_searchQuery),
+      _loadMoreIfListDoesNotFillScreen,
     );
     final friends = locationState.friends;
     final activeCount = friends
@@ -476,6 +496,9 @@ class _NetworkLocationPermissionsScreenState
                         : ListView.builder(
                             controller: _scrollController,
                             physics: const AlwaysScrollableScrollPhysics(),
+                            // Space so the last card can scroll above the
+                            // "Need Help" SOS button instead of hiding behind it
+                            padding: EdgeInsets.only(bottom: 90.h),
                             itemCount:
                                 filteredFriends.length +
                                 (locationState.isLoadingMore ? 1 : 0),

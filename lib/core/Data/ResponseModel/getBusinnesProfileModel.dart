@@ -72,6 +72,9 @@ class Datum {
   dynamic previousOwnerId;
   int? v;
   String? companyPanNumber;
+  String? cinNumber;
+  bool? isGstVerified;
+  bool? isPanVerified;
   String? companyType;
   String? companyEmail;
   String? companyPhoneNumber;
@@ -98,6 +101,9 @@ class Datum {
     this.previousOwnerId,
     this.v,
     this.companyPanNumber,
+    this.cinNumber,
+    this.isGstVerified,
+    this.isPanVerified,
     this.companyType,
     this.companyEmail,
     this.companyPhoneNumber,
@@ -125,6 +131,9 @@ class Datum {
     previousOwnerId: json["previousOwnerId"],
     v: json["__v"],
     companyPanNumber: json["companyPanNumber"],
+    cinNumber: json["cinNumber"]?.toString(),
+    isGstVerified: json["isGstVerified"] == true,
+    isPanVerified: json["isPanVerified"] == true,
     companyType: json["companyType"],
     companyEmail: json["companyEmail"],
     companyPhoneNumber: json["companyPhoneNumber"],
@@ -158,6 +167,9 @@ class Datum {
     "previousOwnerId": previousOwnerId,
     "__v": v,
     "companyPanNumber": companyPanNumber,
+    "cinNumber": cinNumber,
+    "isGstVerified": isGstVerified,
+    "isPanVerified": isPanVerified,
     "companyType": companyType,
     "companyEmail": companyEmail,
     "companyPhoneNumber": companyPhoneNumber,

@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:hive/hive.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
@@ -13,6 +14,8 @@ import 'package:track_loved/DrawerScreen/provider/getBussinessProfileProvider.da
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/BusinessProfileBodyModel.dart';
+import 'package:track_loved/core/Data/BodyModel/BusinessVerifyGstBodyModel.dart';
+import 'package:track_loved/core/Data/BodyModel/BusinessVerifyPanBodyModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/BusinessProfileResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getBusinnesProfileModel.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
@@ -58,6 +61,8 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   final TextEditingController _stateController = TextEditingController();
   final TextEditingController _pincodeController = TextEditingController();
   final TextEditingController _websiteController = TextEditingController();
+  final TextEditingController _cinController = TextEditingController();
+  final TextEditingController _panNameController = TextEditingController();
 
   bool _isHindi = false;
   bool _isLoading = false;
@@ -78,6 +83,22 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   bool _agreeSurveillanceProhibition = false;
   bool _agreeDataErasure = false;
   bool _agreeNoEmploymentContract = false;
+
+  // Optional GST / PAN verification before submit:
+  // verify-gst -> (sessionId) -> verify-pan -> profile(verificationSessionId)
+  static final RegExp _gstPattern = RegExp(
+    r'^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$',
+  );
+  static final RegExp _panPattern = RegExp(r'^[A-Z]{5}\d{4}[A-Z]$');
+  bool _kycConsentAccepted = false;
+  String? _verificationSessionId;
+  bool _isGstVerified = false;
+  bool _isPanVerified = false;
+  String? _verifiedGst; // number that passed; editing the field clears it
+  String? _verifiedPan;
+  bool _isVerifyingGst = false;
+  bool _isVerifyingPan = false;
+  DateTime? _incorporationDate;
 
   late Razorpay _razorpay;
   String? _currentOrderId;
@@ -167,6 +188,16 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
           datum?.gstNumber ?? box.get('companyGst', defaultValue: '');
       _panController.text =
           datum?.companyPanNumber ?? box.get('companyPan', defaultValue: '');
+      _cinController.text =
+          datum?.cinNumber ?? box.get('companyCin', defaultValue: '');
+      if (datum?.isGstVerified == true) {
+        _isGstVerified = true;
+        _verifiedGst = _gstController.text.trim().toUpperCase();
+      }
+      if (datum?.isPanVerified == true) {
+        _isPanVerified = true;
+        _verifiedPan = _panController.text.trim().toUpperCase();
+      }
       _addressController.text =
           datum?.registeredCorporateAddress ??
           box.get('companyAddress', defaultValue: '');
@@ -200,11 +231,19 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
       _selectedCompanyType = null;
       _selectedState = null;
     }
+
+    // Added after prefill so loading saved values doesn't clear the badges
+    _gstController.addListener(_onTaxIdEdited);
+    _panController.addListener(_onTaxIdEdited);
   }
 
   @override
   void dispose() {
     _gstController.removeListener(_autoExtractPanFromGst);
+    _gstController.removeListener(_onTaxIdEdited);
+    _panController.removeListener(_onTaxIdEdited);
+    _cinController.dispose();
+    _panNameController.dispose();
     _companyNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
@@ -232,6 +271,396 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
         }
       }
     }
+  }
+
+  /// Editing a verified GST / PAN number removes its "Verified" badge.
+  void _onTaxIdEdited() {
+    final gst = _gstController.text.trim().toUpperCase();
+    final pan = _panController.text.trim().toUpperCase();
+    final gstStillVerified = _isGstVerified && gst == _verifiedGst;
+    final panStillVerified = _isPanVerified && pan == _verifiedPan;
+    if (gstStillVerified != _isGstVerified ||
+        panStillVerified != _isPanVerified) {
+      setState(() {
+        _isGstVerified = gstStillVerified;
+        _isPanVerified = panStillVerified;
+      });
+    }
+  }
+
+  bool _checkKycConsent() {
+    if (_kycConsentAccepted) return true;
+    showErrorSnackBar(
+      _isHindi
+          ? 'सत्यापन के लिए पहले सहमति वाले बॉक्स पर टिक करें।'
+          : 'Please tick the verification consent box first.',
+      context,
+    );
+    return false;
+  }
+
+  /// Location for verify-gst: GPS if available, plus the address typed in
+  /// the form. Missing values are simply left out of the request.
+  Future<UserSubmittedLocation> _locationForGstVerification() async {
+    double? latitude;
+    double? longitude;
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 6),
+        ),
+      );
+      latitude = pos.latitude;
+      longitude = pos.longitude;
+    } catch (_) {
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        latitude = last?.latitude;
+        longitude = last?.longitude;
+      } catch (_) {}
+    }
+    return UserSubmittedLocation(
+      latitude: latitude,
+      longitude: longitude,
+      city: _cityController.text,
+      state: _selectedState,
+      pincode: _pincodeController.text,
+    );
+  }
+
+  /// Step 1: POST /business/verify-gst, saves the returned sessionId.
+  Future<void> _verifyGst() async {
+    FocusScope.of(context).unfocus();
+    final gst = _gstController.text.trim().toUpperCase();
+    if (!_gstPattern.hasMatch(gst)) {
+      showErrorSnackBar(
+        _isHindi
+            ? 'पहले मान्य GST नंबर दर्ज करें (उदा. 07ABCDE1234F1Z5)'
+            : 'Enter a valid GST number first (e.g. 07ABCDE1234F1Z5)',
+        context,
+      );
+      return;
+    }
+    if (!_checkKycConsent()) return;
+
+    setState(() => _isVerifyingGst = true);
+    try {
+      final location = await _locationForGstVerification();
+      final res = await ref
+          .read(authServiceProvider)
+          .verifyBusinessGstData(
+            BusinessVerifyGstBodyModel(
+              gstNumber: gst,
+              sessionId: _verificationSessionId ?? '',
+              languageCode: _isHindi ? 'hi' : 'en',
+              userSubmittedLocation: location,
+            ),
+          );
+      if (!mounted) return;
+      if (res.sessionId != null) _verificationSessionId = res.sessionId;
+      if (res.success && res.isGstVerified) {
+        setState(() {
+          _isGstVerified = true;
+          _verifiedGst = gst;
+        });
+        showSuccessSnackBar(
+          res.message ?? 'GST number verified successfully.',
+          context,
+        );
+      } else {
+        showErrorSnackBar(
+          res.message ??
+              (_isHindi ? 'GST सत्यापन विफल रहा।' : 'GST verification failed.'),
+          context,
+        );
+      }
+    } on DioException catch (e) {
+      // The Dio interceptor already shows the server's error message
+      log('[CompanyKYC] verify-gst failed: ${e.response?.data}');
+    } catch (e) {
+      log('[CompanyKYC] verify-gst error: $e');
+      if (mounted) {
+        showErrorSnackBar(
+          _isHindi
+              ? 'GST सत्यापन विफल रहा। कृपया फिर से प्रयास करें।'
+              : 'GST verification failed. Please try again.',
+          context,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isVerifyingGst = false);
+    }
+  }
+
+  /// Step 2: POST /business/verify-pan with the same sessionId.
+  /// Asks for "Name as per PAN" and incorporation date first.
+  Future<void> _verifyPan() async {
+    FocusScope.of(context).unfocus();
+    final pan = _panController.text.trim().toUpperCase();
+    if (!_panPattern.hasMatch(pan)) {
+      showErrorSnackBar(
+        _isHindi
+            ? 'पहले मान्य PAN नंबर दर्ज करें (उदा. ABCDE1234F)'
+            : 'Enter a valid PAN number first (e.g. ABCDE1234F)',
+        context,
+      );
+      return;
+    }
+    if (!_checkKycConsent()) return;
+
+    if (_panNameController.text.trim().isEmpty) {
+      _panNameController.text = _companyNameController.text.trim();
+    }
+    final confirmed = await _askPanDetails(pan);
+    if (confirmed != true || !mounted || _incorporationDate == null) return;
+
+    setState(() => _isVerifyingPan = true);
+    try {
+      final res = await ref
+          .read(authServiceProvider)
+          .verifyBusinessPanData(
+            BusinessVerifyPanBodyModel(
+              panNumber: pan,
+              nameAsPerPan: _panNameController.text.trim(),
+              dateOfBirth: _formatYmd(_incorporationDate!),
+              sessionId: _verificationSessionId ?? '',
+            ),
+          );
+      if (!mounted) return;
+      if (res.sessionId != null) _verificationSessionId = res.sessionId;
+      if (res.success && res.isPanVerified) {
+        setState(() {
+          _isPanVerified = true;
+          _verifiedPan = pan;
+        });
+        showSuccessSnackBar(
+          res.message ?? 'PAN number verified successfully.',
+          context,
+        );
+      } else {
+        showErrorSnackBar(
+          res.message ??
+              (_isHindi ? 'PAN सत्यापन विफल रहा।' : 'PAN verification failed.'),
+          context,
+        );
+      }
+    } on DioException catch (e) {
+      // The Dio interceptor already shows the server's error message
+      log('[CompanyKYC] verify-pan failed: ${e.response?.data}');
+    } catch (e) {
+      log('[CompanyKYC] verify-pan error: $e');
+      if (mounted) {
+        showErrorSnackBar(
+          _isHindi
+              ? 'PAN सत्यापन विफल रहा। कृपया फिर से प्रयास करें।'
+              : 'PAN verification failed. Please try again.',
+          context,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isVerifyingPan = false);
+    }
+  }
+
+  static String _formatYmd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  /// Bottom sheet asking "Name as per PAN" + incorporation date.
+  /// Returns true when the user taps "Verify PAN" with both filled.
+  Future<bool?> _askPanDetails(String pan) {
+    String? errorText;
+    return showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final date = _incorporationDate;
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+              ),
+              child: Container(
+                padding: EdgeInsets.fromLTRB(18.w, 16.h, 18.w, 18.h),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF072420),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(20.r),
+                  ),
+                  border: const Border(
+                    top: BorderSide(color: Color(0xFFD4AF37), width: 1.5),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _isHindi
+                            ? 'कंपनी PAN सत्यापित करें'
+                            : 'Verify Company PAN',
+                        style: TextStyle(
+                          fontSize: 18.sp,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: 4.h),
+                      Text(
+                        'PAN: $pan',
+                        style: TextStyle(
+                          fontSize: 13.5.sp,
+                          color: const Color(0xFFD4AF37),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      SizedBox(height: 16.h),
+                      _buildTextField(
+                        controller: _panNameController,
+                        label: _isHindi
+                            ? 'PAN के अनुसार नाम *'
+                            : 'Name as per PAN *',
+                        hint: 'e.g., Acme Tech Private Limited',
+                        validatorMsg: '',
+                        icon: Icons.badge_outlined,
+                        isRequired: false,
+                      ),
+                      SizedBox(height: 14.h),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14.r),
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: sheetContext,
+                            initialDate: date ?? DateTime(2015, 1, 1),
+                            firstDate: DateTime(1900),
+                            lastDate: DateTime.now(),
+                          );
+                          if (picked != null) {
+                            setSheetState(() => _incorporationDate = picked);
+                          }
+                        },
+                        child: Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 14.w,
+                            vertical: 16.h,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.05),
+                            borderRadius: BorderRadius.circular(14.r),
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.calendar_month_outlined,
+                                color: Colors.white60,
+                                size: 22.sp,
+                              ),
+                              SizedBox(width: 10.w),
+                              Expanded(
+                                child: Text(
+                                  date == null
+                                      ? (_isHindi
+                                            ? 'निगमन तिथि / जन्म तिथि *'
+                                            : 'Incorporation Date / DOB *')
+                                      : '${date.day.toString().padLeft(2, '0')}/'
+                                            '${date.month.toString().padLeft(2, '0')}/'
+                                            '${date.year}',
+                                  style: TextStyle(
+                                    color: date == null
+                                        ? Colors.white60
+                                        : Colors.white,
+                                    fontSize: 14.5.sp,
+                                    fontWeight: date == null
+                                        ? FontWeight.w400
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (errorText != null) ...[
+                        SizedBox(height: 10.h),
+                        Text(
+                          errorText!,
+                          style: TextStyle(
+                            color: Colors.redAccent,
+                            fontSize: 12.5.sp,
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: 18.h),
+                      Row(
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(sheetContext, false),
+                            child: Text(
+                              _isHindi ? 'रद्द करें' : 'Cancel',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14.sp,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: 10.w),
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD4AF37),
+                                foregroundColor: const Color(0xFF072420),
+                                padding: EdgeInsets.symmetric(vertical: 13.h),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12.r),
+                                ),
+                              ),
+                              onPressed: () {
+                                if (_panNameController.text.trim().isEmpty) {
+                                  setSheetState(
+                                    () => errorText = _isHindi
+                                        ? 'PAN के अनुसार नाम दर्ज करें।'
+                                        : 'Enter the name as per PAN.',
+                                  );
+                                  return;
+                                }
+                                if (_incorporationDate == null) {
+                                  setSheetState(
+                                    () => errorText = _isHindi
+                                        ? 'निगमन तिथि चुनें।'
+                                        : 'Select the incorporation date.',
+                                  );
+                                  return;
+                                }
+                                Navigator.pop(sheetContext, true);
+                              },
+                              child: Text(
+                                _isHindi ? 'PAN सत्यापित करें' : 'Verify PAN',
+                                style: TextStyle(
+                                  fontSize: 14.5.sp,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _initRazorpay() {
@@ -287,6 +716,12 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
         companyPhoneNumber: _phoneController.text.trim(),
         gstNumber: _gstController.text.trim().toUpperCase(),
         companyPanNumber: _panController.text.trim().toUpperCase(),
+        cinNumber: _cinController.text.trim().toUpperCase(),
+        // Verified -> send the session so the profile saves as verified.
+        // Not verified -> omit it; profile saves unverified ("pending").
+        verificationSessionId: (_isGstVerified || _isPanVerified)
+            ? _verificationSessionId
+            : null,
         registeredCorporateAddress: _addressController.text.trim(),
         city: _cityController.text.trim(),
         state: _selectedState,
@@ -580,6 +1015,7 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     await box.put('companyType', _selectedCompanyType);
     await box.put('companyGst', _gstController.text.trim().toUpperCase());
     await box.put('companyPan', _panController.text.trim().toUpperCase());
+    await box.put('companyCin', _cinController.text.trim().toUpperCase());
     await box.put('companyAddress', _addressController.text.trim());
     await box.put('companyCity', _cityController.text.trim());
     await box.put('companyState', _selectedState ?? '');
@@ -937,76 +1373,113 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                           ),
                         ),
                         SizedBox(height: 12.h),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: _buildTextField(
-                                controller: _gstController,
-                                label: _isHindi
-                                    ? 'जीएसटी नंबर *'
-                                    : 'GST Number *',
-                                hint: '07ABCDE1234F1Z5',
-                                validatorMsg: _isHindi
-                                    ? 'जीएसटी नंबर दर्ज करें'
-                                    : 'Enter GST number',
-                                icon: Icons.verified_outlined,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                maxLength: 15,
-                                customValidator: (val) {
-                                  if (val == null || val.trim().isEmpty) {
-                                    return _isHindi
-                                        ? 'जीएसटी नंबर दर्ज करें'
-                                        : 'Enter GST number';
-                                  }
-                                  final clean = val.trim().toUpperCase();
-                                  if (!RegExp(
-                                    r'^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$',
-                                  ).hasMatch(clean)) {
-                                    return _isHindi
-                                        ? 'अमान्य GST (उदा. 07ABCDE1234F1Z5, 14वां Z)'
-                                        : 'Invalid GST (e.g. 07ABCDE1234F1Z5, 14th Z)';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
-                            SizedBox(width: 12.w),
-                            Expanded(
-                              child: _buildTextField(
-                                controller: _panController,
-                                label: _isHindi
-                                    ? 'कंपनी पैन *'
-                                    : 'Company PAN *',
-                                hint: 'ABCDE1234F',
-                                validatorMsg: _isHindi
-                                    ? 'पैन नंबर दर्ज करें'
-                                    : 'Enter PAN number',
-                                icon: Icons.badge_outlined,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                maxLength: 10,
-                                customValidator: (val) {
-                                  if (val == null || val.trim().isEmpty) {
-                                    return _isHindi
-                                        ? 'पैन नंबर दर्ज करें'
-                                        : 'Enter PAN number';
-                                  }
-                                  final clean = val.trim().toUpperCase();
-                                  if (!RegExp(
-                                    r'^[A-Z]{5}\d{4}[A-Z]$',
-                                  ).hasMatch(clean)) {
-                                    return _isHindi
-                                        ? 'अमान्य पैन (प्रारूप: 5 अक्षर, 4 अंक, 1 अक्षर उदा. ABCDE1234F)'
-                                        : 'Invalid PAN (Format: 5 letters, 4 digits, 1 letter e.g. ABCDE1234F)';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
-                          ],
+                        // GST (full width) + optional "Verify GST"
+                        _buildTextField(
+                          controller: _gstController,
+                          label: _isHindi ? 'जीएसटी नंबर *' : 'GST Number *',
+                          hint: '07ABCDE1234F1Z5',
+                          validatorMsg: _isHindi
+                              ? 'जीएसटी नंबर दर्ज करें'
+                              : 'Enter GST number',
+                          icon: Icons.verified_outlined,
+                          textCapitalization: TextCapitalization.characters,
+                          maxLength: 15,
+                          customValidator: (val) {
+                            if (val == null || val.trim().isEmpty) {
+                              return _isHindi
+                                  ? 'जीएसटी नंबर दर्ज करें'
+                                  : 'Enter GST number';
+                            }
+                            if (!_gstPattern.hasMatch(
+                              val.trim().toUpperCase(),
+                            )) {
+                              return _isHindi
+                                  ? 'अमान्य GST (उदा. 07ABCDE1234F1Z5, 14वां Z)'
+                                  : 'Invalid GST (e.g. 07ABCDE1234F1Z5, 14th Z)';
+                            }
+                            return null;
+                          },
                         ),
+                        _buildVerifyStatusRow(
+                          isVerified: _isGstVerified,
+                          isBusy: _isVerifyingGst,
+                          verifiedLabel: _isHindi
+                              ? 'GST सत्यापित'
+                              : 'GST Verified',
+                          verifyLabel: _isHindi
+                              ? 'GST सत्यापित करें'
+                              : 'Verify GST',
+                          onVerify: _verifyGst,
+                        ),
+                        SizedBox(height: 14.h),
+
+                        // PAN (full width) + optional "Verify PAN"
+                        _buildTextField(
+                          controller: _panController,
+                          label: _isHindi ? 'कंपनी पैन *' : 'Company PAN *',
+                          hint: 'ABCDE1234F',
+                          validatorMsg: _isHindi
+                              ? 'पैन नंबर दर्ज करें'
+                              : 'Enter PAN number',
+                          icon: Icons.badge_outlined,
+                          textCapitalization: TextCapitalization.characters,
+                          maxLength: 10,
+                          customValidator: (val) {
+                            if (val == null || val.trim().isEmpty) {
+                              return _isHindi
+                                  ? 'पैन नंबर दर्ज करें'
+                                  : 'Enter PAN number';
+                            }
+                            if (!_panPattern.hasMatch(
+                              val.trim().toUpperCase(),
+                            )) {
+                              return _isHindi
+                                  ? 'अमान्य पैन (प्रारूप: 5 अक्षर, 4 अंक, 1 अक्षर उदा. ABCDE1234F)'
+                                  : 'Invalid PAN (Format: 5 letters, 4 digits, 1 letter e.g. ABCDE1234F)';
+                            }
+                            return null;
+                          },
+                        ),
+                        _buildVerifyStatusRow(
+                          isVerified: _isPanVerified,
+                          isBusy: _isVerifyingPan,
+                          verifiedLabel: _isHindi
+                              ? 'PAN सत्यापित'
+                              : 'PAN Verified',
+                          verifyLabel: _isHindi
+                              ? 'PAN सत्यापित करें'
+                              : 'Verify PAN',
+                          onVerify: _verifyPan,
+                        ),
+                        SizedBox(height: 14.h),
+
+                        // CIN (optional)
+                        _buildTextField(
+                          controller: _cinController,
+                          label: _isHindi
+                              ? 'CIN नंबर (वैकल्पिक)'
+                              : 'CIN Number (Optional)',
+                          hint: 'U72900MH2018PTC123456',
+                          validatorMsg: '',
+                          icon: Icons.numbers_rounded,
+                          textCapitalization: TextCapitalization.characters,
+                          maxLength: 21,
+                          isRequired: false,
+                          customValidator: (val) {
+                            final clean = val?.trim().toUpperCase() ?? '';
+                            if (clean.isEmpty) return null;
+                            if (!RegExp(
+                              r'^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$',
+                            ).hasMatch(clean)) {
+                              return _isHindi
+                                  ? 'अमान्य CIN (21 अक्षर, उदा. U72900MH2018PTC123456)'
+                                  : 'Invalid CIN (21 characters, e.g. U72900MH2018PTC123456)';
+                            }
+                            return null;
+                          },
+                        ),
+                        SizedBox(height: 12.h),
+                        _buildKycConsentTile(),
                         SizedBox(height: 24.h),
                         // Section 3: Address & Web Presence
                         Align(
@@ -1733,6 +2206,137 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
           },
         );
       },
+    );
+  }
+
+  /// "✓ GST Verified" badge, or "Not verified yet" + a Verify button.
+  Widget _buildVerifyStatusRow({
+    required bool isVerified,
+    required bool isBusy,
+    required String verifiedLabel,
+    required String verifyLabel,
+    required VoidCallback onVerify,
+  }) {
+    // One verification at a time, both share the same sessionId
+    final anyBusy = _isVerifyingGst || _isVerifyingPan || _isLoading;
+    return Padding(
+      padding: EdgeInsets.only(top: 6.h, left: 4.w),
+      child: Row(
+        children: [
+          Icon(
+            isVerified ? Icons.verified_rounded : Icons.error_outline_rounded,
+            size: 17.sp,
+            color: isVerified ? const Color(0xFF00E676) : Colors.white38,
+          ),
+          SizedBox(width: 6.w),
+          Expanded(
+            child: Text(
+              isVerified
+                  ? verifiedLabel
+                  : (_isHindi ? 'अभी सत्यापित नहीं' : 'Not verified yet'),
+              style: TextStyle(
+                color: isVerified ? const Color(0xFF00E676) : Colors.white54,
+                fontSize: 12.5.sp,
+                fontWeight: isVerified ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+          ),
+          if (!isVerified)
+            SizedBox(
+              height: 34.h,
+              child: OutlinedButton.icon(
+                onPressed: anyBusy ? null : onVerify,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFD4AF37),
+                  side: const BorderSide(color: Color(0xFFD4AF37)),
+                  padding: EdgeInsets.symmetric(horizontal: 12.w),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10.r),
+                  ),
+                ),
+                icon: isBusy
+                    ? SizedBox(
+                        width: 14.w,
+                        height: 14.w,
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFFD4AF37),
+                        ),
+                      )
+                    : Icon(Icons.shield_outlined, size: 16.sp),
+                label: Text(
+                  isBusy
+                      ? (_isHindi ? 'जाँच हो रही है...' : 'Verifying...')
+                      : verifyLabel,
+                  style: TextStyle(
+                    fontSize: 12.5.sp,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Consent needed for the Verify buttons, plus a note that verifying is
+  /// optional (profile can be submitted unverified and verified later).
+  Widget _buildKycConsentTile() {
+    return Container(
+      padding: EdgeInsets.fromLTRB(4.w, 4.h, 12.w, 12.h),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12.r),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Checkbox(
+                value: _kycConsentAccepted,
+                activeColor: const Color(0xFFD4AF37),
+                checkColor: const Color(0xFF072420),
+                side: const BorderSide(color: Colors.white54),
+                onChanged: (val) {
+                  setState(() => _kycConsentAccepted = val ?? false);
+                },
+              ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(top: 12.h),
+                  child: Text(
+                    _isHindi
+                        ? 'मैं ऊपर दिए GST / PAN को सरकारी रिकॉर्ड से सत्यापित करने की सहमति देता/देती हूँ (सिर्फ़ Verify बटन के लिए ज़रूरी)।'
+                        : 'I consent to verify the above GST / PAN with official government records (needed only for the Verify buttons).',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12.sp,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: EdgeInsets.only(left: 12.w, top: 2.h),
+            child: Text(
+              _isHindi
+                  ? 'सत्यापन वैकल्पिक है। बिना सत्यापन के भी सबमिट कर सकते हैं; तब प्रोफ़ाइल असत्यापित (पेंडिंग) रहेगी और बाद में सत्यापित की जा सकती है।'
+                  : 'Verification is optional. You can submit without it; the profile is then saved unverified (pending) and can be verified later.',
+              style: TextStyle(
+                color: Colors.white54,
+                fontSize: 11.5.sp,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
