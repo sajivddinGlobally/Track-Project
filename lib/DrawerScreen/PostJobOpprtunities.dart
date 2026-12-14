@@ -919,7 +919,7 @@ class _PostJobOpportunitiesScreenState
                     label: _isHindi
                         ? 'आवेदन संपर्क (ईमेल / फोन) *'
                         : 'Application Contact (Email / Phone) *',
-                    hint: 'e.g., hr@company.com or +91 9876543210',
+                    hint: 'e.g., careers@yourorg.in or +91 9876543210',
                     validatorMsg: _isHindi
                         ? 'संपर्क जानकारी दर्ज करें'
                         : 'Enter application contact',

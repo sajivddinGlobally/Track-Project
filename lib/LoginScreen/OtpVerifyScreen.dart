@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:pinput/pinput.dart';
+import 'package:track_loved/HomeScreen/DashboardScreen.dart';
 import 'package:track_loved/LoginScreen/AdultKycScreen.dart';
 import 'package:track_loved/LoginScreen/WaitingParentApprovalScreen.dart';
 import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
@@ -17,6 +18,7 @@ class OtpVerifyScreen extends ConsumerStatefulWidget {
   final String? phone;
   final String? parentPhone;
   final bool isChild;
+  final String? role;
 
   const OtpVerifyScreen({
     super.key,
@@ -24,6 +26,7 @@ class OtpVerifyScreen extends ConsumerStatefulWidget {
     this.phone,
     this.parentPhone,
     this.isChild = false,
+    this.role,
   });
 
   @override
@@ -269,7 +272,10 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                                 });
                                 final service = ref.read(authServiceProvider);
                                 final response = await service
-                                    .forgetPasswordData(email: widget.email);
+                                    .forgetPasswordData(
+                                      email: widget.email,
+                                      role: widget.role,
+                                    );
                                 if (response.success == true) {
                                   if (response.success == true) {
                                     _startTimer();
@@ -340,6 +346,7 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                         final response = await service.otpData(
                           email: widget.email,
                           otp: otp,
+                          role: widget.role,
                         );
                         if (response.success == true) {
                           showSuccessSnackBar(response.message ?? "Success");
@@ -367,8 +374,33 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                             response.data?.user?.isProfileComplete,
                           );
                           await box.put("email", response.data?.user?.email);
-                          final effectiveRole = response.data?.user?.role;
+                          final effectiveRole =
+                              response.data?.user?.role ??
+                              response.data?.role ??
+                              widget.role;
                           await box.put("role", effectiveRole);
+                          if (response.data?.user?.isCompanyPaymentCompleted !=
+                              null) {
+                            final paid =
+                                response.data!.user!.isCompanyPaymentCompleted!;
+                            await box.put("isCompanyPaymentCompleted", paid);
+                            await box.put(
+                              "isPaymentPending",
+                              effectiveRole == 'company' && !paid,
+                            );
+                          }
+                          if (response.data?.user?.companyProfileStatus !=
+                              null) {
+                            final cStatus =
+                                response.data!.user!.companyProfileStatus!
+                                    .trim();
+                            await box.put("companyProfileStatus", cStatus);
+                            await box.put(
+                              "isCompanyProfileComplete",
+                              cStatus.toLowerCase() == 'approved' ||
+                                  cStatus.toLowerCase() == 'pending',
+                            );
+                          }
 
                           final effectivePhone =
                               widget.phone ?? response.data?.user?.phone ?? '';
@@ -416,11 +448,16 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                           }
 
                           // Sync FCM token to backend upon registration / login
-                          final cachedFcm = box.get("fcm_token")?.toString();
+                          String? cachedFcm = box.get("fcm_token")?.toString();
+                          if (cachedFcm == null || cachedFcm.isEmpty) {
+                            cachedFcm =
+                                await FcmNotificationService.getFcmToken();
+                          }
                           if (cachedFcm != null && cachedFcm.isNotEmpty) {
                             FcmNotificationService.syncFcmToken(
                               cachedFcm,
                               authService: service,
+                              force: true,
                             );
                           }
 
@@ -450,6 +487,23 @@ class _OtpVerifyScreenState extends ConsumerState<OtpVerifyScreen> {
                                   builder: (context) => AdultKycScreen(
                                     ownedAssetsOnName: user?.ownedAssetsOnName,
                                   ),
+                                ),
+                                (route) => false,
+                              );
+                              return;
+                            }
+
+                            if (effectiveRole == 'company') {
+                              await box.put(
+                                'company_registration_terms_accepted',
+                                true,
+                              );
+                              if (!context.mounted) return;
+                              Navigator.pushAndRemoveUntil(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      const DynamicDashboardScreen(),
                                 ),
                                 (route) => false,
                               );

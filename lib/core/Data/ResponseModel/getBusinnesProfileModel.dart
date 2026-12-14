@@ -78,6 +78,10 @@ class Datum {
   String? companyType;
   String? companyEmail;
   String? companyPhoneNumber;
+  String? authorizedPersonName;
+  String? designation;
+  String? authorizedMobile;
+  String? aadhaarNumber;
   bool? companyEmailVerified;
   DateTime? createdAt;
   String? gstNumber;
@@ -107,6 +111,10 @@ class Datum {
     this.companyType,
     this.companyEmail,
     this.companyPhoneNumber,
+    this.authorizedPersonName,
+    this.designation,
+    this.authorizedMobile,
+    this.aadhaarNumber,
     this.companyEmailVerified,
     this.createdAt,
     this.gstNumber,
@@ -137,6 +145,21 @@ class Datum {
     companyType: json["companyType"],
     companyEmail: json["companyEmail"],
     companyPhoneNumber: json["companyPhoneNumber"],
+    authorizedPersonName:
+        (json["authorisedPersonName"] ?? json["authorizedPersonName"])
+            ?.toString(),
+    designation:
+        (json["authorisedPersonDesignation"] ??
+                json["authorizedPersonDesignation"] ??
+                json["designation"])
+            ?.toString(),
+    authorizedMobile:
+        (json["authorisedPersonMobile"] ??
+                json["authorizedMobile"] ??
+                json["authorizedPersonPhone"])
+            ?.toString(),
+    aadhaarNumber:
+        (json["aadhaarNumber"] ?? json["aadharNumber"])?.toString(),
     companyEmailVerified: json["companyEmailVerified"],
     createdAt: json["createdAt"] == null
         ? null
@@ -173,6 +196,11 @@ class Datum {
     "companyType": companyType,
     "companyEmail": companyEmail,
     "companyPhoneNumber": companyPhoneNumber,
+    if (authorizedPersonName != null)
+      "authorisedPersonName": authorizedPersonName,
+    if (designation != null) "authorisedPersonDesignation": designation,
+    if (authorizedMobile != null) "authorisedPersonMobile": authorizedMobile,
+    if (aadhaarNumber != null) "aadhaarNumber": aadhaarNumber,
     "companyEmailVerified": companyEmailVerified,
     "createdAt": createdAt?.toIso8601String(),
     "gstNumber": gstNumber,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:track_loved/LoginScreen/DpdpaTranslations.dart';
 
 class PrivacyPolicyViewerScreen extends StatefulWidget {
@@ -32,8 +33,14 @@ class _PrivacyPolicyViewerScreenState extends State<PrivacyPolicyViewerScreen> {
   @override
   Widget build(BuildContext context) {
     const brightGold = Color(0xFFD4AF37);
-    final policyData = DpdpaTranslations.languages[_isHindi ? 'hi' : 'en'] ??
-        DpdpaTranslations.languages['en']!;
+    final role = Hive.isBoxOpen('userdata')
+        ? Hive.box('userdata').get('role')?.toString().trim().toLowerCase()
+        : null;
+    final isChildUser = role == 'child';
+    final policyData = _isHindi
+        ? (DpdpaTranslations.languages['hi'] ??
+              DpdpaTranslations.languages['en']!)
+        : DpdpaTranslations.getForAccount('en', isChild: isChildUser);
 
     String contentToShow;
     String badgeLabel;
@@ -61,7 +68,16 @@ class _PrivacyPolicyViewerScreenState extends State<PrivacyPolicyViewerScreen> {
       case 0:
       default:
         // Section 1: Privacy Policy portion or full
-        contentToShow = policyData.policyContent.split('============================================================\nSECTION 2').first.trim();
+        contentToShow = policyData.policyContent
+            .split(
+              '============================================================\nSCREEN 2',
+            )
+            .first
+            .split(
+              '============================================================\nSECTION 2',
+            )
+            .first
+            .trim();
         badgeLabel = _isHindi
             ? 'आधिकारिक DPDP अधिनियम, 2023 गोपनीयता नीति'
             : 'OFFICIAL DPDP ACT, 2023 PRIVACY POLICY';
@@ -78,9 +94,7 @@ class _PrivacyPolicyViewerScreenState extends State<PrivacyPolicyViewerScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          _isHindi
-              ? 'कानूनी नीतियां एवं शर्तें'
-              : 'Privacy Policy & Terms',
+          _isHindi ? 'कानूनी नीतियां एवं शर्तें' : 'Privacy Policy & Terms',
           style: GoogleFonts.outfit(
             color: Colors.white,
             fontSize: 17.sp,
@@ -136,13 +150,25 @@ class _PrivacyPolicyViewerScreenState extends State<PrivacyPolicyViewerScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      _buildTabPill(0, _isHindi ? 'गोपनीयता नीति' : 'Privacy Policy'),
+                      _buildTabPill(
+                        0,
+                        _isHindi ? 'गोपनीयता नीति' : 'Privacy Policy',
+                      ),
                       SizedBox(width: 8.w),
-                      _buildTabPill(1, _isHindi ? 'उपयोग की शर्तें' : 'Terms of Use'),
+                      _buildTabPill(
+                        1,
+                        _isHindi ? 'उपयोग की शर्तें' : 'Terms of Use',
+                      ),
                       SizedBox(width: 8.w),
-                      _buildTabPill(2, _isHindi ? 'कानूनी अस्वीकरण' : 'Legal Disclaimer'),
+                      _buildTabPill(
+                        2,
+                        _isHindi ? 'कानूनी अस्वीकरण' : 'Legal Disclaimer',
+                      ),
                       SizedBox(width: 8.w),
-                      _buildTabPill(3, _isHindi ? 'संपूर्ण दस्तावेज़' : 'Full Document'),
+                      _buildTabPill(
+                        3,
+                        _isHindi ? 'संपूर्ण दस्तावेज़' : 'Full Document',
+                      ),
                     ],
                   ),
                 ),
@@ -151,16 +177,24 @@ class _PrivacyPolicyViewerScreenState extends State<PrivacyPolicyViewerScreen> {
               // Content Body
               Expanded(
                 child: SingleChildScrollView(
-                  padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 8.h),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 20.w,
+                    vertical: 8.h,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
-                        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12.w,
+                          vertical: 6.h,
+                        ),
                         decoration: BoxDecoration(
                           color: brightGold.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(6.r),
-                          border: Border.all(color: brightGold.withValues(alpha: 0.5)),
+                          border: Border.all(
+                            color: brightGold.withValues(alpha: 0.5),
+                          ),
                         ),
                         child: Text(
                           badgeLabel,

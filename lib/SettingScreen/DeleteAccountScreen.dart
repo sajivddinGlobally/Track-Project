@@ -9,6 +9,7 @@ import 'package:hive/hive.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/DeleteUserAccountBodyModel.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class DeleteAccountScreen extends ConsumerStatefulWidget {
@@ -173,7 +174,7 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
         // 4. Post-Deletion Action (App Level Clean-up)
         final box = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
         await box.clear();
 
         if (!mounted) return;

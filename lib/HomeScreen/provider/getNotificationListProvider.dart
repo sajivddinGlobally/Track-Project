@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/ResponseModel/DeleteNotificationResModel.dart';
+import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 
 import '../../core/Data/ResponseModel/getNotificationListModel.dart';
 
@@ -12,15 +13,39 @@ class GetNotificationNotifier
 
   GetNotificationNotifier(this.ref) : super(const AsyncValue.loading()) {
     getNotificationListData();
+    FcmNotificationService.notificationRefreshNotifier.addListener(
+      _onForegroundRefresh,
+    );
   }
 
   int currentPage = 1;
   final int limit = 20;
   bool hasMore = true;
   bool isLoadingMore = false;
+  bool _isSilentRefreshing = false;
 
-  Future<void> getNotificationListData({bool isLoadMore = false}) async {
+  void _onForegroundRefresh() {
+    refreshNotifications(silent: true);
+  }
+
+  @override
+  void dispose() {
+    FcmNotificationService.notificationRefreshNotifier.removeListener(
+      _onForegroundRefresh,
+    );
+    super.dispose();
+  }
+
+  Future<void> getNotificationListData({
+    bool isLoadMore = false,
+    bool silent = false,
+  }) async {
     if (isLoadingMore || (isLoadMore && !hasMore)) return;
+    if (silent && _isSilentRefreshing) return;
+
+    if (silent) {
+      _isSilentRefreshing = true;
+    }
 
     if (isLoadMore) {
       isLoadingMore = true;
@@ -28,7 +53,9 @@ class GetNotificationNotifier
     } else {
       currentPage = 1;
       hasMore = true;
-      state = const AsyncValue.loading();
+      if (!silent) {
+        state = const AsyncValue.loading();
+      }
     }
 
     try {
@@ -71,17 +98,20 @@ class GetNotificationNotifier
         currentPage = page;
       }
     } catch (e, st) {
-      if (!isLoadMore) {
+      if (!isLoadMore && !silent) {
         state = AsyncValue.error(e, st);
       }
     } finally {
+      if (silent) {
+        _isSilentRefreshing = false;
+      }
       isLoadingMore = false;
       ref.read(isNotificationLoadingMoreProvider.notifier).state = false;
     }
   }
 
-  Future<void> refreshNotifications() async {
-    await getNotificationListData();
+  Future<void> refreshNotifications({bool silent = false}) async {
+    await getNotificationListData(silent: silent);
   }
 
   Future<void> loadMoreNotifications() async {

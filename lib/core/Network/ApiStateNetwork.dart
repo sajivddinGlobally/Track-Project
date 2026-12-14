@@ -92,12 +92,16 @@ import '../Data/ResponseModel/VerifyPaymentResModel.dart';
 import '../Data/BodyModel/DigilockerInitiateBodyModel.dart';
 import '../Data/ResponseModel/DigilockerInitiateResModel.dart';
 import '../Data/ResponseModel/DigilockerVerifyResModel.dart';
+import '../Data/BodyModel/CompleteAdultReconsentBodyModel.dart';
+import '../Data/BodyModel/SwitchRoleBodyModel.dart';
+import '../Data/BodyModel/ChildApprovalDecisionBodyModel.dart';
+import '../Data/ResponseModel/CompleteAdultReconsentResModel.dart';
+import '../Data/ResponseModel/ChildApprovalsResModel.dart';
+import '../Data/ResponseModel/ChildApprovalDecisionResModel.dart';
 
 part 'ApiStateNetwork.g.dart';
 
-// @RestApi(baseUrl: "https://loveable-backend-5qi0.onrender.com")
 @RestApi(baseUrl: "https://api.tracklovedones.com")
-// @RestApi(baseUrl: "https://ccs3kxs4-3002.inc1.devtunnels.ms")
 abstract class ApiStateNetwork {
   factory ApiStateNetwork(Dio dio, {String baseUrl}) = _ApiStateNetwork;
 
@@ -426,5 +430,22 @@ abstract class ApiStateNetwork {
   Future<VerifyPaymentResModel> verifyPayment(
     @Body() VerifyPaymentBodyModel body,
   );
-  
+
+  @POST("/api/v1/auth/complete-adult-reconsent")
+  Future<CompleteAdultReconsentResModel> completeAdultReconsent(
+    @Body() CompleteAdultReconsentBodyModel body,
+  );
+
+  @POST("/api/v1/auth/switch-role")
+  Future<LoginResModel> switchRole(@Body() SwitchRoleBodyModel body);
+
+  @GET("/api/v1/network/parent/child-approvals")
+  @Extra(<String, Object>{'suppressErrorSnackbar': true})
+  Future<ChildApprovalsResModel> getChildApprovals();
+
+  @PATCH("/api/v1/network/parent/child-approvals/{approvalId}")
+  Future<ChildApprovalDecisionResModel> decideChildApproval(
+    @Path("approvalId") String approvalId,
+    @Body() ChildApprovalDecisionBodyModel body,
+  );
 }

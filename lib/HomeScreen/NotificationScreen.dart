@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:track_loved/DrawerScreen/NetworkLocationpermissions.dart';
 import 'package:track_loved/DrawerScreen/NetworkRequestScreen/NetworkingRequest.dart';
+import 'package:track_loved/MessageScreen/MessageScreen.dart';
 import 'package:track_loved/core/Data/ResponseModel/getNotificationListModel.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
@@ -102,6 +104,33 @@ class _NotificationScreenState extends ConsumerState<NotificationScreen> {
         context,
         MaterialPageRoute(
           builder: (context) => const NetworkingRequestScreen(),
+        ),
+      );
+    } else if (type == 'child_action_approval') {
+      Navigator.popUntil(context, (route) => route.isFirst);
+    } else if (type == 'parent_approval_result') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const NetworkLocationPermissionsScreen(),
+        ),
+      );
+    } else if (type == 'chat' || type == 'message') {
+      final senderId = item.senderId?.id?.trim() ?? '';
+      if (senderId.isEmpty) return;
+      final senderName = item.senderId?.name?.trim() ?? '';
+      final displayName = senderName.isNotEmpty ? senderName : 'Chat';
+      final initials = displayName[0].toUpperCase();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => MessageScreen(
+            receiverId: senderId,
+            name: displayName,
+            initials: initials,
+            profileImage: item.senderId?.profileImage ?? '',
+            isHindi: widget.isHindi,
+          ),
         ),
       );
     }
@@ -871,6 +900,10 @@ class _NotificationScreenState extends ConsumerState<NotificationScreen> {
       case 'friend_request':
       case 'connection_request':
         iconData = Icons.person_add_alt_1;
+        break;
+      case 'child_action_approval':
+      case 'parent_approval_result':
+        iconData = Icons.family_restroom_rounded;
         break;
       case 'friend_accept':
       case 'request_accepted':

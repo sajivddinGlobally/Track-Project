@@ -38,6 +38,7 @@ class OtpVerifyResModel {
 
 class Data {
     String? token;
+    String? role;
     User? user;
     bool? requiresPayment;
     bool? requiresParentConsent;
@@ -45,6 +46,7 @@ class Data {
 
     Data({
         this.token,
+        this.role,
         this.user,
         this.requiresPayment,
         this.requiresParentConsent,
@@ -53,6 +55,7 @@ class Data {
 
     factory Data.fromJson(Map<String, dynamic> json) => Data(
         token: json["token"],
+        role: json["role"]?.toString(),
         user: json["user"] == null ? null : User.fromJson(json["user"]),
         requiresPayment: json["requiresPayment"],
         requiresParentConsent: json["requiresParentConsent"],
@@ -61,6 +64,7 @@ class Data {
 
     Map<String, dynamic> toJson() => {
         "token": token,
+        if (role != null) "role": role,
         "user": user?.toJson(),
         if (requiresPayment != null) "requiresPayment": requiresPayment,
         if (requiresParentConsent != null) "requiresParentConsent": requiresParentConsent,
@@ -82,6 +86,8 @@ class User {
     bool? isAdultDocumentVerified;
     List<String>? ownedAssetsOnName;
     bool? isParentConsentApproved;
+    bool? isCompanyPaymentCompleted;
+    String? companyProfileStatus;
 
     User({
         this.id,
@@ -97,10 +103,12 @@ class User {
         this.isAdultDocumentVerified,
         this.ownedAssetsOnName,
         this.isParentConsentApproved,
+        this.isCompanyPaymentCompleted,
+        this.companyProfileStatus,
     });
 
     factory User.fromJson(Map<String, dynamic> json) => User(
-        id: json["id"],
+        id: json["id"] ?? json["_id"],
         name: json["name"],
         email: json["email"],
         phone: json["phone"],
@@ -115,6 +123,10 @@ class User {
             ? null
             : List<String>.from(json["ownedAssetsOnName"].map((x) => x.toString())),
         isParentConsentApproved: json["isParentConsentApproved"],
+        isCompanyPaymentCompleted: json["isCompanyPaymentCompleted"] is bool
+            ? json["isCompanyPaymentCompleted"] as bool
+            : null,
+        companyProfileStatus: json["companyProfileStatus"]?.toString(),
     );
 
     Map<String, dynamic> toJson() => {
@@ -131,5 +143,9 @@ class User {
         "isAdultDocumentVerified": isAdultDocumentVerified,
         "ownedAssetsOnName": ownedAssetsOnName,
         "isParentConsentApproved": isParentConsentApproved,
+        if (isCompanyPaymentCompleted != null)
+          "isCompanyPaymentCompleted": isCompanyPaymentCompleted,
+        if (companyProfileStatus != null)
+          "companyProfileStatus": companyProfileStatus,
     };
 }

@@ -3,11 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../Data/ResponseModel/ChatHistoryResModel.dart';
+import '../Utils/SecureHiveHelper.dart';
 
 class ChatSocketService {
-  static const String defaultSocketUrl =
-      'https://loveable-backend-5qi0.onrender.com';
-  // 'https://api.tracklovedones.com';
+  static const String defaultSocketUrl = 'https://api.tracklovedones.com';
 
   io.Socket? _socket;
   final String receiverId;
@@ -29,7 +28,7 @@ class ChatSocketService {
   Future<void> connect({String? socketUrl}) async {
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
-        : await Hive.openBox('userdata');
+        : await SecureHiveHelper.openUserDataBox();
     final token = box.get('token')?.toString() ?? '';
 
     final url = socketUrl ?? defaultSocketUrl;

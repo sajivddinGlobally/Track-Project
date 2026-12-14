@@ -7,6 +7,8 @@ import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/DrawerScreen/NetworkRequestScreen/Provider/NetworkRequestProvider.dart';
 import 'package:track_loved/DrawerScreen/SearchLovedOnseScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
+import 'package:track_loved/core/Utils/ChildPendingApprovalHelper.dart';
+import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class NetworkingRequestScreen extends ConsumerStatefulWidget {
@@ -24,6 +26,28 @@ class NetworkingRequestScreenState
   final Set<String> _acceptingIds = {};
   final Set<String> _rejectingIds = {};
 
+  @override
+  void initState() {
+    super.initState();
+    FcmNotificationService.childApprovalRefreshNotifier.addListener(
+      _onChildApprovalResult,
+    );
+  }
+
+  void _onChildApprovalResult() {
+    if (!mounted) return;
+    setState(() {});
+    ref.invalidate(networkRequestProvider);
+  }
+
+  @override
+  void dispose() {
+    FcmNotificationService.childApprovalRefreshNotifier.removeListener(
+      _onChildApprovalResult,
+    );
+    super.dispose();
+  }
+
   Future<void> _handleAccept(String id) async {
     setState(() {
       _acceptingIds.add(id);
@@ -31,7 +55,17 @@ class NetworkingRequestScreenState
     try {
       final service = ref.read(authServiceProvider);
       final res = await service.acceptRequest(id: id);
-      if (res.success == true) {
+      if (res.parentApprovalRequired == true) {
+        await ChildPendingApprovalHelper.markAcceptPending(id);
+        if (mounted) setState(() {});
+        showSuccessSnackBar(
+          (res.message != null && res.message!.trim().isNotEmpty)
+              ? res.message!
+              : (_isHindi
+                    ? 'अनुमति अनुरोध आपके माता-पिता को भेज दिया गया है।'
+                    : 'Approval request sent to your parent.'),
+        );
+      } else if (res.success == true) {
         ref.invalidate(networkRequestProvider);
         showSuccessSnackBar(
           _isHindi
@@ -288,6 +322,7 @@ class NetworkingRequestScreenState
     required String currentAddress,
     required String pin,
   }) {
+    final isParentPending = ChildPendingApprovalHelper.isAcceptPending(id);
     return Container(
       padding: EdgeInsets.all(14.w),
       decoration: BoxDecoration(
@@ -349,10 +384,10 @@ class NetworkingRequestScreenState
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: isAccepting || isRejecting
+                  onPressed: isAccepting || isRejecting || isParentPending
                       ? null
                       : () => _handleAccept(id),
-                  icon: isAccepting
+                  icon: isAccepting || isParentPending
                       ? const SizedBox.shrink()
                       : Icon(Icons.check, size: 16.sp, color: Colors.white),
                   label: isAccepting
@@ -365,7 +400,9 @@ class NetworkingRequestScreenState
                           ),
                         )
                       : Text(
-                          _isHindi ? 'स्वीकार करें' : 'Accept',
+                          isParentPending
+                              ? (_isHindi ? 'अनुमति लंबित' : 'Parent Pending')
+                              : (_isHindi ? 'स्वीकार करें' : 'Accept'),
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 13.5.sp,

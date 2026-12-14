@@ -94,17 +94,36 @@ import '../Data/ResponseModel/DigilockerVerifyResModel.dart';
 import '../Data/BodyModel/BusinessVerifyGstBodyModel.dart';
 import '../Data/BodyModel/BusinessVerifyPanBodyModel.dart';
 import '../Data/ResponseModel/BusinessVerificationResModel.dart';
+import '../Data/BodyModel/CompleteAdultReconsentBodyModel.dart';
+import '../Data/BodyModel/SwitchRoleBodyModel.dart';
+import '../Data/BodyModel/ChildApprovalDecisionBodyModel.dart';
+import '../Data/ResponseModel/CompleteAdultReconsentResModel.dart';
+import '../Data/ResponseModel/ChildApprovalsResModel.dart';
+import '../Data/ResponseModel/ChildApprovalDecisionResModel.dart';
 
 class Authservice {
   final ApiStateNetwork api;
   final Dio? dio;
   Authservice(this.api, {this.dio});
 
-  Future<LoginResModel> loginData({required email, required password}) async {
+  Future<LoginResModel> loginData({
+    required email,
+    required password,
+    String? role,
+  }) async {
     try {
-      final body = LoginBodyModel(email: email, password: password);
+      final body = LoginBodyModel(email: email, password: password, role: role);
       final response = await api.login(body);
       return response;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<LoginResModel> switchRoleData({required String targetRole}) async {
+    try {
+      final body = SwitchRoleBodyModel(targetRole: targetRole);
+      return await api.switchRole(body);
     } catch (e) {
       rethrow;
     }
@@ -177,9 +196,13 @@ class Authservice {
     }
   }
 
-  Future<OtpVerifyResModel> otpData({required email, required otp}) async {
+  Future<OtpVerifyResModel> otpData({
+    required email,
+    required otp,
+    String? role,
+  }) async {
     try {
-      final body = OtpVerifyBodyModel(email: email, otp: otp);
+      final body = OtpVerifyBodyModel(email: email, otp: otp, role: role);
       final response = await api.otp(body);
       return response;
     } catch (e) {
@@ -187,9 +210,12 @@ class Authservice {
     }
   }
 
-  Future<ForgetPasswordResModel> forgetPasswordData({required email}) async {
+  Future<ForgetPasswordResModel> forgetPasswordData({
+    required email,
+    String? role,
+  }) async {
     try {
-      final body = ForgetPasswordBodyModel(email: email);
+      final body = ForgetPasswordBodyModel(email: email, role: role);
       final response = await api.forgetPassword(body);
       return response;
     } catch (e) {
@@ -200,9 +226,14 @@ class Authservice {
   Future<ForgetPasswordOtpResModel> forgetPasswordOtpData({
     required email,
     required otp,
+    String? role,
   }) async {
     try {
-      final body = ForgetPasswordOtpBodyModel(email: email, otp: otp);
+      final body = ForgetPasswordOtpBodyModel(
+        email: email,
+        otp: otp,
+        role: role,
+      );
       final response = await api.forgetPasswordOtp(body);
       return response;
     } catch (e) {
@@ -213,11 +244,13 @@ class Authservice {
   Future<ResetPasswordResModel> resetPasswordData({
     required newPassword,
     required confirmPassword,
+    String? role,
   }) async {
     try {
       final body = ResetPasswordBodyModel(
         newPassword: newPassword,
         confirmPassword: confirmPassword,
+        role: role,
       );
       final response = await api.resetPassword(body);
       return response;
@@ -343,6 +376,26 @@ class Authservice {
     try {
       final response = await api.acceptRequest(id);
       return response;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<ChildApprovalsResModel> getChildApprovalsData() async {
+    try {
+      return await api.getChildApprovals();
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<ChildApprovalDecisionResModel> decideChildApprovalData({
+    required String approvalId,
+    required String decision,
+  }) async {
+    try {
+      final body = ChildApprovalDecisionBodyModel(decision: decision);
+      return await api.decideChildApproval(approvalId, body);
     } catch (e) {
       rethrow;
     }
@@ -727,6 +780,17 @@ class Authservice {
   ) async {
     try {
       final response = await api.updateConsents(body);
+      return response;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<CompleteAdultReconsentResModel> completeAdultReconsentData(
+    CompleteAdultReconsentBodyModel body,
+  ) async {
+    try {
+      final response = await api.completeAdultReconsent(body);
       return response;
     } catch (e) {
       rethrow;

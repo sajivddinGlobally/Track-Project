@@ -21,6 +21,8 @@ class ActiveConsentsScreen extends ConsumerStatefulWidget {
 
 class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
   bool _isAdult = true;
+  bool _isCompany = false;
+  bool _isChild = false;
 
   // Consent Toggles
   bool _locationConsent = true;
@@ -44,11 +46,18 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
     try {
       final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
       if (box != null) {
+        final role = box.get('role')?.toString().trim().toLowerCase() ?? '';
         final accountType =
             box.get('account_type', defaultValue: 'adult') as String;
         final adultSubmitted =
             box.get('adult_upgrade_submitted', defaultValue: false) as bool;
-        _isAdult = accountType == 'adult' || adultSubmitted;
+        _isCompany = role == 'company';
+        _isChild =
+            !_isCompany &&
+            (role == 'child' ||
+                role == 'minor' ||
+                (role.isEmpty && accountType == 'child' && !adultSubmitted));
+        _isAdult = !_isCompany && !_isChild;
 
         _locationConsent =
             box.get('consent_location_tracking', defaultValue: true) as bool;
@@ -61,7 +70,7 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
         _analyticsConsent =
             box.get('consent_service_analytics', defaultValue: false) as bool;
 
-        if (!_isAdult) {
+        if (_isChild) {
           _analyticsConsent = false;
           _marketplaceConsent = false;
         }
@@ -83,9 +92,11 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
 
       final user = profileRes.data?.user;
       if (user != null) {
-        final accountRole = user.role?.toLowerCase() ?? '';
-        final isAdultUser = accountRole != 'child' && accountRole != 'minor';
-        _isAdult = isAdultUser;
+        final accountRole = user.role?.trim().toLowerCase() ?? '';
+        _isCompany = accountRole == 'company';
+        _isChild =
+            !_isCompany && (accountRole == 'child' || accountRole == 'minor');
+        _isAdult = !_isCompany && !_isChild;
 
         final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
         final consents = user.consents;
@@ -103,11 +114,13 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
             _marketplaceConsent = consents.jobMarketplace ?? true;
             _analyticsConsent = consents.analytics ?? false;
 
-            if (!_isAdult) {
+            if (_isChild) {
               _analyticsConsent = false;
               _marketplaceConsent = false;
             }
           });
+        } else if (mounted) {
+          setState(() {});
         }
 
         // Cache fresh values to Hive
@@ -157,13 +170,13 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
       }
     });
 
-    // Device level action: If location turned OFF, immediately stop GPS listeners
-    if (toggleKey == 'location' && !newValue) {
+    // Device level action: If location turned OFF on user/child, stop GPS listeners
+    if (!_isCompany && toggleKey == 'location' && !newValue) {
       _stopDeviceLocationTracking();
     }
 
-    // Request OS contacts permission when turning Contacts Sharing ON
-    if (toggleKey == 'contacts' && newValue) {
+    // Request OS contacts permission when turning Contacts Sharing ON for user/child
+    if (!_isCompany && toggleKey == 'contacts' && newValue) {
       try {
         final status = await Permission.contacts.status;
         if (!status.isGranted) {
@@ -336,8 +349,10 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                   child: CircularProgressIndicator(color: brightGold),
                 )
               : SingleChildScrollView(
-                  padding:
-                      EdgeInsets.symmetric(horizontal: 20.w, vertical: 16.h),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 20.w,
+                    vertical: 16.h,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -368,23 +383,41 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                                   size: 20.sp,
                                 ),
                                 SizedBox(width: 8.w),
-                                Text(
-                                  widget.isHindi
-                                      ? 'अपनी सहमति प्रबंधित करें 🛡️ (DPDPA Sec 6(4))'
-                                      : 'Manage Your Consents 🛡️ (DPDPA Sec 6(4))',
-                                  style: GoogleFonts.outfit(
-                                    color: brightGold,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13.5.sp,
+                                Expanded(
+                                  child: Text(
+                                    _isCompany
+                                        ? (widget.isHindi
+                                              ? 'कॉर्पोरेट सहमतियां प्रबंधित करें 🛡️ (DPDPA व IT Act Sec 79)'
+                                              : 'Manage Corporate Consents 🛡️ (DPDPA & IT Act Sec 79)')
+                                        : _isChild
+                                        ? (widget.isHindi
+                                              ? 'चाइल्ड सुरक्षा सहमतियां प्रबंधित करें 🛡️ (DPDPA Sec 9)'
+                                              : 'Manage Child Safety Consents 🛡️ (DPDPA Sec 9)')
+                                        : (widget.isHindi
+                                              ? 'अपनी सक्रिय सहमतियां प्रबंधित करें 🛡️ (DPDPA Sec 6(4))'
+                                              : 'Manage Your Adult Consents 🛡️ (DPDPA Sec 6(4))'),
+                                    style: GoogleFonts.outfit(
+                                      color: brightGold,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5.sp,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                             SizedBox(height: 8.h),
                             Text(
-                              widget.isHindi
-                                  ? 'समीक्षा करें और नियंत्रित करें कि आप किन डेटा प्रोसेसिंग गतिविधियों की अनुमति देते हैं। किसी आइटम को टॉगल बंद करने पर आपकी सहमति तत्काल प्रभाव से वापस (Revoke) हो जाती है।'
-                                  : 'Review and control what data processing activities you allow. Toggling an item off immediately revokes your consent under Section 6(4) of the DPDP Act, 2023.',
+                              _isCompany
+                                  ? (widget.isHindi
+                                        ? 'अपने कॉर्पोरेट कंसोल की वैधानिक शर्तों, उम्मीदवार डेटा उद्देश्य सीमा, इरेज़र नियम और लोकेशन फ़ायरवॉल सहमतियों की समीक्षा व प्रबंधन करें।'
+                                        : 'Review and manage statutory obligations for your Corporate Console, including applicant data purpose limitation, cascade erasure, and location blindness.')
+                                  : _isChild
+                                  ? (widget.isHindi
+                                        ? 'सत्यापन योग्य अभिभावक सहमति (DPDPA धारा 9) के तहत चाइल्ड सुरक्षा सहमतियों की समीक्षा करें। किसी भी टॉगल को बंद करने पर वह गतिविधि तुरंत रुक जाती है।'
+                                        : 'Review child safety permissions configured under Verifiable Parental Consent (DPDPA Sec. 9). Toggling an item off revokes it immediately.')
+                                  : (widget.isHindi
+                                        ? 'समीक्षा करें और नियंत्रित करें कि आप अपने वयस्क खाते पर किन डेटा प्रोसेसिंग गतिविधियों की अनुमति देते हैं। किसी आइटम को बंद करने पर धारा 6(4) के तहत सहमति वापस हो जाती है।'
+                                        : 'Review and control what data processing activities you allow on your adult account. Toggling an item off withdraws consent under Section 6(4) of the DPDP Act, 2023.'),
                               style: GoogleFonts.outfit(
                                 color: Colors.white70,
                                 fontSize: 12.5.sp,
@@ -396,21 +429,53 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                       SizedBox(height: 20.h),
 
-                      // Consent 1: Real-Time Location Tracking
+                      // Consent 1: Location & Safety / Corporate Location Firewall
                       _buildConsentCard(
-                        icon: Icons.my_location_rounded,
-                        title: widget.isHindi
-                            ? 'रीयल-टाइम जीपीएस लोकेशन ट्रैकिंग'
-                            : 'Real-Time Location Tracking',
-                        description: widget.isHindi
-                            ? 'ऐप को आपके चयनित सर्कल को आपकी लाइव मानचित्र स्थिति प्रदर्शित करने के लिए आपके जीपीएस निर्देशांक को संसाधित करने की अनुमति देता है।'
-                            : 'Allows the app to process your GPS coordinates to display your live map status to your selected circle.',
-                        actionNote: widget.isHindi
-                            ? 'कार्रवाई: इसे बंद करने पर सभी लोकेशन ब्रॉडकास्टिंग तुरंत रुक जाती है।'
-                            : 'Action: Turning this off stops all location broadcasting immediately.',
+                        icon: _isCompany
+                            ? Icons.shield_outlined
+                            : Icons.my_location_rounded,
+                        title: _isCompany
+                            ? (widget.isHindi
+                                  ? 'कॉर्पोरेट लोकेशन फ़ायरवॉल व निजता नियम'
+                                  : 'Corporate Location Firewall & Blindness Mandate')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'चाइल्ड लाइव लोकेशन एवं सुरक्षा सर्कल'
+                                  : 'Child Live Location & Safety Circle')
+                            : (widget.isHindi
+                                  ? 'लोकेशन एवं सुरक्षा सुविधाएँ'
+                                  : 'Location & Safety Features'),
+                        badge: _isCompany
+                            ? (widget.isHindi
+                                  ? 'उपभोक्ता GPS से पूर्णतः अलग'
+                                  : 'Zero Consumer GPS Access')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'अभिभावक सहमति • धारा 9'
+                                  : 'Parental Consent • Sec 9 DPDPA')
+                            : null,
+                        description: _isCompany
+                            ? (widget.isHindi
+                                  ? 'यह पुष्टि करता है कि आपके कॉर्पोरेट खाते को उपयोगकर्ताओं के लाइव GPS निर्देशांक, इतिहास या निजी परिवार सर्कल तक कोई पहुंच नहीं है; कार्य स्थान केवल स्थिर टेक्स्ट के रूप में रहता है।'
+                                  : 'Acknowledges your corporate workspace is permanently blocked from users\' real-time GPS coordinates, location history, and private safety circles.')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'अभिभावक की अनुमति से चाइल्ड सुरक्षा, जियोफेंस अलर्ट और SOS के लिए केवल अनुमोदित पारिवारिक संपर्कों के साथ लाइव लोकेशन साझा करता है।'
+                                  : 'Shares live GPS location strictly with parent-approved trusted contacts for child safety, geofence alerts, and SOS under Verifiable Parental Consent.')
+                            : (widget.isHindi
+                                  ? 'लोकेशन सेवा चालू होने पर परिवार की सुरक्षा, जियोफेंस अलर्ट और SOS के लिए केवल आपके द्वारा स्पष्ट रूप से अधिकृत संपर्कों के साथ लाइव लोकेशन साझा करने की सहमति देता है।'
+                                  : 'Consent to processing live location when enabled and sharing only with contacts you expressly authorise for family safety, geofence alerts, and SOS purposes.'),
+                        actionNote: _isCompany
+                            ? (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर कॉर्पोरेट लोकेशन-ब्लाइंड नियम की सहमति हट जाती है।'
+                                  : 'Action: Turning this off revokes your corporate location-blindness acknowledgement.')
+                            : (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर सभी लोकेशन ब्रॉडकास्टिंग तुरंत रुक जाती है।'
+                                  : 'Action: Turning this off stops all live location sharing immediately.'),
                         isActive: _locationConsent,
                         accentColor: const Color(0xFF00E676),
-                        isUpdating: _isUpdating && _updatingToggle == 'location',
+                        isUpdating:
+                            _isUpdating && _updatingToggle == 'location',
                         onChanged: (val) {
                           _updateConsentOnToggle(
                             toggleKey: 'location',
@@ -420,18 +485,49 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                       SizedBox(height: 16.h),
 
-                      // Consent 2: Contacts Sharing
+                      // Consent 2: Local Contacts / Corporate Applicant Data Purpose & Cascade Erasure
                       _buildConsentCard(
-                        icon: Icons.contacts_rounded,
-                        title: widget.isHindi
-                            ? 'संपर्क साझाकरण (Contacts Sharing)'
-                            : 'Contacts Sharing',
-                        description: widget.isHindi
-                            ? 'प्रियजनों से आसानी से जुड़ने और नेटवर्क मिलान के लिए आपके डिवाइस संपर्कों तक पहुंच की अनुमति देता है।'
-                            : 'Allows access to your contacts for easy loved-one pairing, network matching, and instant emergency alerts.',
-                        actionNote: widget.isHindi
-                            ? 'कार्रवाई: इसे बंद करने पर संपर्क सिंकिंग और मिलान तुरंत रुक जाता है।'
-                            : 'Action: Turning this off stops address-book syncing and contact matching immediately.',
+                        icon: _isCompany
+                            ? Icons.delete_sweep_outlined
+                            : Icons.contacts_rounded,
+                        title: _isCompany
+                            ? (widget.isHindi
+                                  ? 'आवेदक डेटा उद्देश्य एवं कैस्केड इरेज़र'
+                                  : 'Applicant Data Purpose & Cascade Erasure')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'विश्वसनीय संपर्क पहुंच (केवल स्थानीय)'
+                                  : 'Trusted Contacts Access (Local Only)')
+                            : (widget.isHindi
+                                  ? 'स्थानीय संपर्क पहुंच (Local Contacts)'
+                                  : 'Local Contacts Access'),
+                        badge: _isCompany
+                            ? (widget.isHindi
+                                  ? 'DPDPA धारा 6 व 12 अनुपालन'
+                                  : 'DPDPA Sec. 6 & 12 Mandate')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'अभिभावक अनुमोदन आवश्यक'
+                                  : 'Parent Approval Required')
+                            : null,
+                        description: _isCompany
+                            ? (widget.isHindi
+                                  ? 'उम्मीदवारों के बायोडाटा व संपर्क विवरण का उपयोग केवल सक्रिय आवेदन मूल्यांकन के लिए करने और इरेज़र सूचना मिलने पर तुरंत हटाने की प्रतिबद्धता।'
+                                  : 'Commits your organization to process candidate resumes and contact details strictly for active applications and purge local records upon erasure notice.')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'केवल डिवाइस पर विश्वसनीय संपर्कों को चुनने की अनुमति देता है; किसी भी अनुरोध को भेजने या स्वीकार करने के लिए अभिभावक की अनुमति आवश्यक है।'
+                                  : 'Permits local device contact access to select trusted contacts; sending or accepting connection invites requires Parent Approval.')
+                            : (widget.isHindi
+                                  ? 'विश्वसनीय संपर्कों को चुनने और जुड़ने के लिए आपके डिवाइस के संपर्कों तक स्थानीय पहुंच की अनुमति देता है। पूरी पता पुस्तिका सर्वर पर अपलोड नहीं की जाती।'
+                                  : 'Permits access to contacts on your device locally to select and connect with trusted contacts. Your complete address book is not uploaded to servers.'),
+                        actionNote: _isCompany
+                            ? (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर आवेदक डेटा प्रोसेसिंग सहमति वापस हो जाती है।'
+                                  : 'Action: Turning this off withdraws applicant data processing & cascade erasure consent.')
+                            : (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर डिवाइस संपर्क पहुंच और मिलान तुरंत रुक जाता है।'
+                                  : 'Action: Turning this off stops local address-book access and contact matching immediately.'),
                         isActive: _contactsConsent,
                         accentColor: const Color(0xFF00E676),
                         isUpdating:
@@ -445,18 +541,47 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                       SizedBox(height: 16.h),
 
-                      // Consent 3: Phone Number Sharing
+                      // Consent 3: Phone Number Sharing / Corporate Authorised Representative Contact
                       _buildConsentCard(
                         icon: Icons.phone_in_talk_rounded,
-                        title: widget.isHindi
-                            ? 'फ़ोन नंबर साझाकरण (Phone Sharing)'
-                            : 'Phone Number Sharing',
-                        description: widget.isHindi
-                            ? 'आपके जुड़े हुए नेटवर्क सदस्यों को आपातकालीन कॉल और संपर्क के लिए आपका फ़ोन नंबर देखने की अनुमति देता है।'
-                            : 'Allows your connected network members to view your phone number for emergency calls and quick contact.',
-                        actionNote: widget.isHindi
-                            ? 'कार्रवाई: इसे बंद करने पर आपका फ़ोन नंबर नेटवर्क सदस्यों से छिप जाता है।'
-                            : 'Action: Turning this off hides your phone number sharing across the network.',
+                        title: _isCompany
+                            ? (widget.isHindi
+                                  ? 'अधिकृत प्रतिनिधि संपर्क एवं संचार'
+                                  : 'Authorised Representative Contact & Notices')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'आपातकालीन संपर्क नंबर दृश्यता'
+                                  : 'Emergency Contact Number Visibility')
+                            : (widget.isHindi
+                                  ? 'फ़ोन नंबर साझाकरण'
+                                  : 'Phone Number Sharing'),
+                        badge: _isCompany
+                            ? (widget.isHindi
+                                  ? 'SIM-OTP सत्यापित प्रतिनिधि'
+                                  : 'Authorised Corporate Rep')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'SIM-गेट अभिभावक नंबर'
+                                  : 'SIM-Gate Guardian Number')
+                            : null,
+                        description: _isCompany
+                            ? (widget.isHindi
+                                  ? 'सत्यापित कॉर्पोरेट प्रतिनिधि को प्लेटफ़ॉर्म अनुपालन नोटिस, शिकायत अपडेट और आवेदक द्वारा शुरू किए गए संपर्क प्राप्त करने की अनुमति देता है।'
+                                  : 'Allows platform compliance notices, takedown alerts, and applicant-initiated communication to reach your verified corporate representative.')
+                            : _isChild
+                            ? (widget.isHindi
+                                  ? 'अभिभावक द्वारा अनुमोदित परिवार सुरक्षा सदस्यों को आपातकालीन कॉल और समन्वय के लिए पंजीकृत फ़ोन नंबर देखने की अनुमति देता है।'
+                                  : 'Allows parent-approved family safety circle members to view the registered phone number for emergency calls and guardian coordination.')
+                            : (widget.isHindi
+                                  ? 'आपके द्वारा स्पष्ट रूप से जुड़े विश्वसनीय नेटवर्क सदस्यों को सुरक्षा समन्वय और आपातकालीन कॉल के लिए आपका फ़ोन नंबर देखने की अनुमति देता है।'
+                                  : 'Allows your connected trusted network members to view your verified phone number for emergency calls and safety coordination.'),
+                        actionNote: _isCompany
+                            ? (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर वैकल्पिक प्रतिनिधि संपर्क दृश्यता सीमित हो जाती है।'
+                                  : 'Action: Turning this off restricts optional representative contact visibility.')
+                            : (widget.isHindi
+                                  ? 'कार्रवाई: इसे बंद करने पर आपका फ़ोन नंबर नेटवर्क सदस्यों से छिप जाता है।'
+                                  : 'Action: Turning this off hides your phone number across your connected network.'),
                         isActive: _phoneConsent,
                         accentColor: brightGold,
                         isUpdating: _isUpdating && _updatingToggle == 'phone',
@@ -469,22 +594,38 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                       SizedBox(height: 16.h),
 
-                      // Consent 4: Job & Opportunities Marketplace
-                      if (_isAdult)
+                      // Consent 4: Adult Marketplace / Corporate Workspace Terms & Zero-Fee / Child Blocked
+                      if (_isCompany || _isAdult)
                         _buildConsentCard(
                           icon: Icons.business_center_rounded,
-                          title: widget.isHindi
-                              ? 'नौकरी एवं अवसर मार्केटप्लेस'
-                              : 'Job & Opportunities Marketplace',
-                          badge: widget.isHindi
-                              ? '18+ बालिग प्रोफाइल'
-                              : 'Adult Profiles Only',
-                          description: widget.isHindi
-                              ? 'प्लेटफ़ॉर्म को कॉर्पोरेट नौकरी रिक्तियों को प्रदर्शित करने और आपके "Apply" टैप करने पर आपके पेशेवर विवरण को आगे भेजने की अनुमति देता है।'
-                              : 'Allows the platform to display corporate job vacancies and pass your professional card details forward when you tap "Apply".',
-                          actionNote: widget.isHindi
-                              ? 'कार्रवाई: इसे बंद करने पर करियर टैब छिप जाता है और आपकी दृश्यमान प्रोफ़ाइल नेटवर्क से बाहर हो जाती है।'
-                              : 'Action: Turning this off hides the career tab and pulls your visible professional profile out of the marketplace network.',
+                          title: _isCompany
+                              ? (widget.isHindi
+                                    ? 'कॉर्पोरेट शर्तें, मध्यस्थ व शून्य-शुल्क नियम'
+                                    : 'Corporate Terms, Intermediary & Zero-Fee Mandate')
+                              : (widget.isHindi
+                                    ? 'मार्केटप्लेस आवेदन एवं रुचि अभिव्यक्ति'
+                                    : 'Marketplace Applications & Expressions of Interest'),
+                          badge: _isCompany
+                              ? (widget.isHindi
+                                    ? 'IT Act धारा 79 • एकमात्र कॉर्पोरेट दायित्व'
+                                    : 'IT Act Sec. 79 • Sole Corporate Liability')
+                              : (widget.isHindi
+                                    ? 'केवल 18+ वयस्क खाते'
+                                    : 'Optional • Adult-Only'),
+                          description: _isCompany
+                              ? (widget.isHindi
+                                    ? 'पुष्टि करता है कि Track Loved Ones केवल एक तकनीकी मध्यस्थ है; कंपनी सभी अवसर पोस्टिंग का 100% दायित्व लेती है और आवेदकों से कभी कोई शुल्क नहीं लेगी।'
+                                    : 'Confirms Track Loved Ones acts strictly as a passive intermediary under IT Act Sec. 79; your company accepts 100% sole legal responsibility and warrants Zero-Fee postings.')
+                              : (widget.isHindi
+                                    ? 'जब आप किसी अवसर पर "Apply" या "Express Interest" चुनते हैं, तब आपकी सबमिट की गई जानकारी केवल संबंधित सत्यापित कंपनी को भेजने की अनुमति देता है।'
+                                    : 'Authorises transmitting your submitted application or expression of interest to the relevant verified company only when you tap "Apply" or "Express Interest".'),
+                          actionNote: _isCompany
+                              ? (widget.isHindi
+                                    ? 'कार्रवाई: इसे बंद करने पर कॉर्पोरेट अवसर पोस्टिंग की सहमति वापस हो जाती है।'
+                                    : 'Action: Turning this off suspends consent for corporate opportunity posting.')
+                              : (widget.isHindi
+                                    ? 'कार्रवाई: इसे बंद करने पर मार्केटप्लेस आवेदन व प्रोफ़ाइल साझाकरण रुक जाता है।'
+                                    : 'Action: Turning this off stops marketplace applications and profile sharing.'),
                           isActive: _marketplaceConsent,
                           accentColor: brightGold,
                           isUpdating:
@@ -500,27 +641,46 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                         _buildDisabledForChildCard(
                           icon: Icons.business_center_rounded,
                           title: widget.isHindi
-                              ? 'नौकरी एवं अवसर मार्केटप्लेस'
-                              : 'Job & Opportunities Marketplace',
+                              ? 'नौकरी एवं व्यापार अवसर मार्केटप्लेस'
+                              : 'Job & Business Marketplace',
                           reason: widget.isHindi
-                              ? 'नाबालिग खातों के लिए पूरी तरह से अक्षम (Section 9 DPDP Act Child Safeguard).'
-                              : 'Permanently restricted for minor accounts under Section 9 Child Safeguards.',
+                              ? 'नाबालिग खातों के लिए पूर्णतः प्रतिबंधित (DPDP अधिनियम धारा 9 और बाल सुरक्षा नियम)।'
+                              : 'Permanently blocked for Child accounts under Section 9 of the DPDPA, 2023 and child safety rules.',
                         ),
                       SizedBox(height: 16.h),
 
-                      // Consent 3: Internal Service Analytics
-                      if (_isAdult)
+                      // Consent 5: Technical, Diagnostic & Usage / Corporate Audit / Child Blocked
+                      if (_isCompany || _isAdult)
                         _buildConsentCard(
                           icon: Icons.insights_rounded,
-                          title: widget.isHindi
-                              ? 'आंतरिक सेवा विश्लेषण (Service Analytics)'
-                              : 'Internal Service Analytics',
-                          description: widget.isHindi
-                              ? 'मानचित्र विलंबता और ट्रैकिंग सटीकता को अनुकूलित करने के लिए उपयोग की जाने वाली सुविधाओं और सत्र रुझानों की निगरानी करने की अनुमति देता है।'
-                              : 'Allows the app to monitor features tapped and session trends to optimize map latency and tracking accuracy.',
-                          actionNote: widget.isHindi
-                              ? 'कार्रवाई: इसे बंद करने पर व्यवहार ट्रैकिंग बंद हो जाती है और केवल महत्वपूर्ण टेलीमेट्री पर निर्भर रहता है।'
-                              : 'Action: Turning this off switches off behavioral tracking and relies strictly on critical telemetry.',
+                          title: _isCompany
+                              ? (widget.isHindi
+                                    ? 'कॉर्पोरेट सहमति ऑडिट लॉग व डायग्नोस्टिक्स'
+                                    : 'Corporate Consent Audit Logs & Diagnostics')
+                              : (widget.isHindi
+                                    ? 'तकनीकी, डायग्नोस्टिक एवं उपयोग जानकारी'
+                                    : 'Technical, Diagnostic & Usage Information'),
+                          badge: _isCompany
+                              ? (widget.isHindi
+                                    ? 'DPDPA धारा 6(10) ऑडिट'
+                                    : 'Compliance & Security')
+                              : (widget.isHindi
+                                    ? 'वैकल्पिक • स्थिरता व सुरक्षा'
+                                    : 'Optional • Stability & Security'),
+                          description: _isCompany
+                              ? (widget.isHindi
+                                    ? 'कॉर्पोरेट कंसोल सुरक्षा, स्थिरता और DPDPA धारा 6(10) अनुपालन ऑडिट लॉग (टाइमस्टैम्प, मास्क्ड IP, डिवाइस OS) के लिए तकनीकी जानकारी संसाधित करने की अनुमति देता है।'
+                                    : 'Allows processing compliance audit metadata and technical diagnostics to maintain statutory DPDPA Sec. 6(10) records and workspace security.')
+                              : (widget.isHindi
+                                    ? 'ऐप की स्थिरता, सुरक्षा और सेवा सुधार के लिए प्रासंगिक तकनीकी, डायग्नोस्टिक और उपयोग जानकारी (जैसे OS विवरण व क्रैश लॉग) संसाधित करने की सहमति देता है।'
+                                    : 'Consent to processing relevant technical, diagnostic, and usage information (OS details, crash logs, interactions) for stability, security, and service improvement.'),
+                          actionNote: _isCompany
+                              ? (widget.isHindi
+                                    ? 'कार्रवाई: इसे बंद करने पर वैकल्पिक डायग्नोस्टिक्स बंद हो जाते हैं (वैधानिक लॉग सुरक्षित रहते हैं)।'
+                                    : 'Action: Turning this off disables optional diagnostics while preserving statutory logs.')
+                              : (widget.isHindi
+                                    ? 'कार्रवाई: इसे बंद करने पर वैकल्पिक डायग्नोस्टिक और उपयोग विश्लेषण बंद हो जाता है।'
+                                    : 'Action: Turning this off disables optional diagnostics and usage analytics.'),
                           isActive: _analyticsConsent,
                           accentColor: const Color(0xFF4FC3F7),
                           isUpdating:
@@ -536,11 +696,11 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                         _buildDisabledForChildCard(
                           icon: Icons.insights_rounded,
                           title: widget.isHindi
-                              ? 'आंतरिक सेवा विश्लेषण (Analytics)'
-                              : 'Internal Service Analytics',
+                              ? 'व्यवहार विश्लेषण व YouTube कानून-जागरूकता लिंक'
+                              : 'Behavioral Analytics & YouTube Links',
                           reason: widget.isHindi
-                              ? 'चाइल्ड प्रोफाइल के लिए डिफ़ॉल्ट रूप से अक्षम (व्यवहार ट्रैकिंग पूरी तरह से प्रतिबंधित है)।'
-                              : 'Forced to Disabled by default for Child Profiles (Zero behavioral tracking).',
+                              ? 'चाइल्ड प्रोफाइल के लिए पूर्णतः अक्षम: कोई व्यवहार ट्रैकिंग नहीं और YouTube कानून-जागरूकता लिंक ब्लॉक हैं।'
+                              : 'Permanently disabled for Child profiles: zero behavioral tracking/profiling and YouTube law-awareness links are blocked.',
                         ),
                       SizedBox(height: 24.h),
                     ],
@@ -700,8 +860,10 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
                       ),
                     ),
                     Container(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 7.w, vertical: 2.h),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 7.w,
+                        vertical: 2.h,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.redAccent.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(6.r),

@@ -1010,6 +1010,164 @@ DPDPA 2023 आइननि बादियै जारी खालामना
     ),
   };
 
+  static const DpdpaLanguageData adultEnglish = DpdpaLanguageData(
+    title: 'Adult Privacy Notice & Terms',
+    subtitle: 'Operated by People connect | Last updated: December 2026',
+    buttonText: 'PROCEED / AGREE',
+    chkLocation:
+        '[Required] I confirm I am 18+ years old, have read & agree to the Privacy Notice & Terms of Use, consent to account creation/authentication & final declaration, and consent to live location sharing when enabled (withdrawable anytime).',
+    chkMarketplace:
+        '[Optional, Adult-Only] I authorise transmitting my submitted application or expression of interest to the relevant verified company when I select "Apply" or "Express Interest" (companies do not receive my live location).',
+    chkContacts:
+        '[Optional] I permit local contacts access on my device to select trusted contacts (my complete address book is not uploaded to servers).',
+    chkParent:
+        '[Optional, Adult-Only] I consent to technical/diagnostic info for stability & security, and acknowledge external YouTube law-awareness links are governed by Google/YouTube policies.',
+    policyContent: '''TRACK LOVED ONES
+ADULT USER — PRIVACY NOTICE, TERMS OF USE & ITEMIZED CONSENT
+Operated by People connect | Last updated: December 2026
+
+============================================================
+SCREEN 1 — PRIVACY NOTICE
+============================================================
+This notice applies to an individual user who is 18 years of age or above and registers an adult account on Track Loved Ones. It explains the personal data processed, the purposes of processing and the choices available to you.
+
+1. Information we process
+Depending on the features you use, we may process:
+• Name, mobile number, email address and age/date of birth for registration, authentication, communication and account classification.
+• Real-time GPS location when you enable location services, for sharing with contacts you expressly authorise and for safety or SOS features.
+• Device contacts locally, to help you select and connect with trusted contacts. Your complete address book is not uploaded to or stored on our servers merely because you grant this permission.
+• Professional profile, contact details, resume and other information that you choose to submit when applying for a job or expressing interest in a business expansion opportunity.
+• Device tokens and notification information for safety alerts, location updates and SOS notifications.
+• Technical, diagnostic and usage information, such as device operating system details, crash logs and relevant app interactions, for security, stability and service improvement.
+
+2. Location and family safety
+Your location is hidden by default. It is shared only with contacts whom you expressly authorise. You may withdraw a contact's permission or disable location access through the App or your device settings. Location services depend on device settings, GPS, network connectivity and other factors; absolute accuracy or uninterrupted delivery cannot be guaranteed.
+
+3. Marketplace — adults only
+Only verified company accounts may publish job opportunities and business expansion opportunities. As an adult individual user, you may browse those opportunities, apply for a job or express interest in a business expansion opportunity. Individual users cannot publish opportunity listings.
+
+Your professional profile or application information is not automatically sent to companies. It is transmitted to the relevant verified company only when you select "Apply" or "Express Interest" and submit the information for that opportunity. Companies do not receive your live GPS location, location history or private family circles through the marketplace.
+
+Company verification is an account-level check and is not a guarantee that every listing, representation, employment condition, business proposal or outcome is genuine or risk-free. Please independently verify the company and opportunity before proceeding. After information is submitted to a company, that company is responsible for its subsequent handling of the information under applicable law.
+
+4. Law-awareness videos and YouTube
+Adult accounts may display links to law-awareness videos on the official Track Loved Ones YouTube channel. If you choose to open a link, you may be redirected to YouTube or a browser environment. Your activity there is governed by Google's/YouTube's applicable terms and privacy policies. The App does not intentionally send your location, private family contacts or tracking information to YouTube merely because you open an educational link.
+
+5. Child-account separation
+This adult notice does not authorise processing through a child account. Child accounts are blocked from the marketplace and from the App's YouTube law-awareness facility. The child account does not display YouTube links, load embedded YouTube players or redirect to YouTube for law-awareness videos.
+
+6. Security, retention and deletion
+We use reasonable technical and organisational safeguards, which may include access controls, encryption and secure transmission. No digital service can guarantee absolute security. Live location is processed to provide the service and is not intended to be stored indefinitely. Historical tracking logs are intended to be purged within 30 days. Following account deletion or withdrawal of primary consent, profile information and associated data are intended to be erased within 30 days, subject to lawful retention requirements. Information already submitted to a company may remain with that company under its own lawful retention practices.
+
+7. Your choices and rights
+Subject to applicable law, you may request access to your data, correction, erasure, withdrawal of consent and other applicable rights. You may stop location sharing by withdrawing the relevant permission. Optional permissions should be considered separately from acceptance of the general Terms.
+
+============================================================
+SCREEN 2 — TERMS OF USE
+============================================================
+
+1. Acceptance and eligibility
+By registering or using an adult account, you confirm that you are at least 18 years old, that your registration information is accurate, and that you own or are authorised to use the mobile number submitted for verification. You agree to this notice and these Terms.
+
+2. Services
+The App provides family location-sharing and safety features, including alerts and SOS-related notifications; an adult-only marketplace displaying opportunities published by verified companies; and adult access to optional law-awareness video links.
+
+3. Marketplace rules
+• Only verified companies may publish job opportunities and business expansion opportunities.
+• Adult individual users may browse listings, apply for jobs and express interest in business expansion opportunities.
+• An application or expression of interest is sent only after you take the relevant action and submit the information.
+• You are responsible for independently assessing the company, listing, terms and risks before proceeding.
+• The Platform does not guarantee employment, selection, investment returns, business success or the accuracy of every listing.
+
+4. Responsible use
+You must use the App lawfully, respect other users' privacy, obtain appropriate permission before sharing another person's information, and not misuse location, SOS or Help features. You must not attempt unauthorised tracking, harassment, stalking, fraud, account compromise or circumvention of child-account restrictions.
+
+5. Availability and limitations
+Location and notifications depend on device hardware, operating-system permissions, GPS, network connectivity and battery settings. The App does not guarantee uninterrupted service, absolute location precision or instant SOS delivery. It is not a substitute for emergency services.
+
+6. External services
+If you open a YouTube educational link, you leave the Platform's environment and become subject to the terms and privacy practices of the external service. The Platform is not responsible for the independent operation of that service.
+
+7. Suspension, changes and governing law
+People connect may modify, suspend or discontinue features, or restrict accounts for security, misuse, legal compliance or breach of these Terms. Material changes will be communicated appropriately, and fresh consent will be requested where required by law. These Terms are governed by the laws applicable in India, subject to the jurisdiction of competent courts.
+
+============================================================
+SCREEN 3 — ADULT ITEMIZED CONSENT
+============================================================
+Please review each item. Consent boxes should be unchecked by default. Do not treat optional permissions as accepted unless selected.
+
+• A. Registration and accuracy — required
+I confirm that I am 18 years of age or above, that my registration information is accurate, and that I own or am authorised to use the mobile number provided.
+
+• B. Privacy Notice and Terms — required to use the adult account
+I have read and understood the Privacy Notice and Terms of Use and agree to use Track Loved Ones in accordance with them.
+
+• C. Account creation and authentication — required
+I consent to processing my name, mobile number, email address, age/date of birth and necessary verification information to create, authenticate and administer my account.
+
+• D. Location and safety features — required only to activate location-sharing features
+I consent to processing my live location when I enable location services and sharing it with contacts I expressly authorise for family safety, location updates, geofence alerts and SOS/emergency purposes. I understand that I can withdraw this permission.
+
+• E. Local contacts access — optional
+I permit access to contacts on my device to help me select and connect with trusted contacts. I understand that my complete address book is not uploaded to or stored on the Platform's servers merely because I grant this permission.
+
+• F. Technical and diagnostic information — optional where technically separable
+I consent to processing relevant technical, diagnostic and usage information for application stability, security and service improvement, subject to the Privacy Notice.
+
+• G. Marketplace applications and expressions of interest — optional, adult-only
+I understand that only verified companies may publish opportunities. I authorise the Platform to transmit the information I submit for a particular job application or business expansion expression of interest to the relevant verified company when I select "Apply" or "Express Interest". I understand that my information is not automatically forwarded and that companies do not receive my private location or family tracking information through the marketplace.
+
+• H. YouTube law-awareness links — optional, adult-only
+I understand that I may choose to open law-awareness links to the official Track Loved Ones YouTube channel and that external viewing is governed by YouTube's/Google's applicable terms and privacy policies.
+
+• I. Final declaration — required
+I confirm that I have read and understood the above notices and consent choices. I understand that I may withdraw permissions or consent, subject to applicable law and the consequences explained in the Privacy Notice.
+
+CONTACT AND GRIEVANCE REDRESSAL
+• Grievance Officer: Amit Shardne
+• Email: privacy@tracklovedones.com
+• Operator: People connect''',
+    termsContent: '''SCREEN 2 — TERMS OF USE
+Operated by People connect | Last updated: December 2026
+
+1. Acceptance and eligibility
+By registering or using an adult account, you confirm that you are at least 18 years old, that your registration information is accurate, and that you own or are authorised to use the mobile number submitted for verification. You agree to this notice and these Terms.
+
+2. Services
+The App provides family location-sharing and safety features, including alerts and SOS-related notifications; an adult-only marketplace displaying opportunities published by verified companies; and adult access to optional law-awareness video links.
+
+3. Marketplace rules
+• Only verified companies may publish job opportunities and business expansion opportunities.
+• Adult individual users may browse listings, apply for jobs and express interest in business expansion opportunities.
+• An application or expression of interest is sent only after you take the relevant action and submit the information.
+• You are responsible for independently assessing the company, listing, terms and risks before proceeding.
+• The Platform does not guarantee employment, selection, investment returns, business success or the accuracy of every listing.
+
+4. Responsible use
+You must use the App lawfully, respect other users' privacy, obtain appropriate permission before sharing another person's information, and not misuse location, SOS or Help features. You must not attempt unauthorised tracking, harassment, stalking, fraud, account compromise or circumvention of child-account restrictions.
+
+5. Availability and limitations
+Location and notifications depend on device hardware, operating-system permissions, GPS, network connectivity and battery settings. The App does not guarantee uninterrupted service, absolute location precision or instant SOS delivery. It is not a substitute for emergency services.
+
+6. External services
+If you open a YouTube educational link, you leave the Platform's environment and become subject to the terms and privacy practices of the external service. The Platform is not responsible for the independent operation of that service.
+
+7. Suspension, changes and governing law
+People connect may modify, suspend or discontinue features, or restrict accounts for security, misuse, legal compliance or breach of these Terms. Material changes will be communicated appropriately, and fresh consent will be requested where required by law. These Terms are governed by the laws applicable in India, subject to the jurisdiction of competent courts.
+
+CONTACT AND GRIEVANCE REDRESSAL
+• Grievance Officer: Amit Shardne
+• Email: privacy@tracklovedones.com
+• Operator: People connect''',
+  );
+
+  static DpdpaLanguageData getForAccount(String code, {bool isChild = false}) {
+    if (!isChild && code == 'en') {
+      return adultEnglish;
+    }
+    return get(code);
+  }
+
   static DpdpaLanguageData get(String code) {
     return languages[code] ?? languages['en']!;
   }

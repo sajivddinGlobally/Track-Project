@@ -12,11 +12,11 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/ResponseModel/LocationSharingReceivedResModel.dart';
 import 'package:track_loved/core/Utils/AddressText.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-// const String kSocketBaseUrl = 'https://api.tracklovedones.com';
-const String kSocketBaseUrl = 'https://loveable-backend-5qi0.onrender.com';
+const String kSocketBaseUrl = 'https://api.tracklovedones.com';
 
 class LiveLocationMapScreen extends ConsumerStatefulWidget {
   final LocationSharingUser user;
@@ -171,7 +171,7 @@ class _LiveLocationMapScreenState extends ConsumerState<LiveLocationMapScreen> {
 
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
-        : await Hive.openBox('userdata');
+        : await SecureHiveHelper.openUserDataBox();
     final token = box.get('token')?.toString() ?? '';
     if (!mounted) return;
 
@@ -870,8 +870,7 @@ class _LiveLocationMapScreenState extends ConsumerState<LiveLocationMapScreen> {
 // import 'package:track_loved/core/Utils/showMessage.dart';
 // import 'package:url_launcher/url_launcher.dart';
 
-// const String kSocketBaseUrl = 'https://loveable-backend-5qi0.onrender.com';
-// // const String kSocketBaseUrl = 'https://api.tracklovedones.com';
+// // Deprecated commented copy removed
 
 // class LiveLocationMapScreen extends ConsumerStatefulWidget {
 //   final LocationSharingUser user;

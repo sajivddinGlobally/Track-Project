@@ -20,6 +20,7 @@ import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -37,6 +38,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool isGoogleLoading = false;
   bool isPasswordVisible = false;
   bool rememberMe = false;
+  String? _selectedAccountType; // "user", "company", or "child"
 
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email'],
@@ -44,8 +46,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         '140830089565-jb5gkg8vuidfecqrrosh7h4uf0nbbaov.apps.googleusercontent.com',
   );
 
-  // Keychain / Keystore backed, and separate from Hive so that logout
-  // (which clears Hive) does not wipe the remembered login.
   static const _secureStorage = FlutterSecureStorage();
   static const _kRemember = 'remember_me';
   static const _kEmail = 'remember_email';
@@ -54,44 +54,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSavedCredentials();
+    _clearSavedCredentials();
   }
 
-  Future<void> _loadSavedCredentials() async {
+  Future<void> _clearSavedCredentials() async {
+    _emailController.clear();
+    _passwordController.clear();
+    rememberMe = false;
     try {
-      if (await _secureStorage.read(key: _kRemember) != 'true') return;
-      final email = await _secureStorage.read(key: _kEmail) ?? '';
-      final password = await _secureStorage.read(key: _kPassword) ?? '';
-      if (!mounted) return;
-      setState(() {
-        rememberMe = true;
-        _emailController.text = email;
-        _passwordController.text = password;
-      });
+      await _secureStorage.delete(key: _kRemember);
+      await _secureStorage.delete(key: _kEmail);
+      await _secureStorage.delete(key: _kPassword);
     } catch (e) {
-      log('Could not read saved credentials: $e');
+      log('Could not clear saved credentials: $e');
     }
   }
 
   Future<void> _saveOrClearCredentials() async {
     try {
-      if (rememberMe) {
-        await _secureStorage.write(key: _kRemember, value: 'true');
-        await _secureStorage.write(
-          key: _kEmail,
-          value: _emailController.text.trim(),
-        );
-        await _secureStorage.write(
-          key: _kPassword,
-          value: _passwordController.text.trim(),
-        );
-      } else {
-        await _secureStorage.delete(key: _kRemember);
-        await _secureStorage.delete(key: _kEmail);
-        await _secureStorage.delete(key: _kPassword);
-      }
+      await _secureStorage.delete(key: _kRemember);
+      await _secureStorage.delete(key: _kEmail);
+      await _secureStorage.delete(key: _kPassword);
     } catch (e) {
-      log('Could not save credentials: $e');
+      log('Could not clear credentials: $e');
     }
   }
 
@@ -114,7 +99,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (fcmToken != null && fcmToken.isNotEmpty) {
           final box = Hive.isBoxOpen("userdata")
               ? Hive.box("userdata")
-              : await Hive.openBox("userdata");
+              : await SecureHiveHelper.openUserDataBox();
           await box.put('fcm_token', fcmToken);
         }
       } catch (e) {
@@ -173,9 +158,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       final response = await service.googleSignUpData(idToken: idToken);
 
       if (response.success == true && response.data != null) {
+        final actualRole =
+            response.data?.user?.role?.toLowerCase().trim() ?? '';
+        final isAdultTransition =
+            response.data?.user?.requiresAdultReconsent == true ||
+            actualRole == 'adult_pending_consent';
+        if (_selectedAccountType == 'company' && actualRole != 'company') {
+          showErrorSnackBar(
+            'This account is not a Company account. Please select User.',
+          );
+          return;
+        }
+        if (_selectedAccountType == 'user' && actualRole == 'company') {
+          showErrorSnackBar(
+            'This is a Company account. Please select Company.',
+          );
+          return;
+        }
+        if (_selectedAccountType == 'user' && actualRole == 'child') {
+          showErrorSnackBar(
+            'This is a Child account. Please select Child.',
+          );
+          return;
+        }
+        if (_selectedAccountType == 'child' &&
+            actualRole != 'child' &&
+            !isAdultTransition) {
+          showErrorSnackBar(
+            'This account is not a Child account. Please select the correct account type.',
+          );
+          return;
+        }
         final box = Hive.isBoxOpen("userdata")
             ? Hive.box("userdata")
-            : await Hive.openBox("userdata");
+            : await SecureHiveHelper.openUserDataBox();
 
         if (response.data!.token != null) {
           await box.put("token", response.data!.token);
@@ -242,22 +258,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           return;
         }
 
-        final isLocationGranted = await Permission.location.isGranted;
-        final isContactsGranted = await Permission.contacts.isGranted;
-        if (!mounted) return;
+        final googleRole = response.data?.user?.role;
+        if (googleRole != 'company') {
+          final isLocationGranted = await Permission.location.isGranted;
+          final isContactsGranted = await Permission.contacts.isGranted;
+          if (!mounted) return;
 
-        if (!isLocationGranted || !isContactsGranted) {
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const RegistrationConsentScreen(),
-            ),
-            (route) => false,
-          );
-          return;
+          if (!isLocationGranted || !isContactsGranted) {
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const RegistrationConsentScreen(),
+              ),
+              (route) => false,
+            );
+            return;
+          }
         }
 
-        if (response.data?.user?.isProfileComplete == true) {
+        if (googleRole == 'company' ||
+            response.data?.user?.isProfileComplete == true) {
           Navigator.pushAndRemoveUntil(
             context,
             MaterialPageRoute(
@@ -365,6 +385,133 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                       SizedBox(height: 32.h),
+
+                      // Account Type Dropdown (User / Company)
+                      DropdownButtonFormField<String>(
+                        initialValue: _selectedAccountType,
+                        isExpanded: true,
+                        dropdownColor: const Color(0xFF0F3D38),
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        decoration: InputDecoration(
+                          labelText: 'Account Type',
+                          hintText: 'Select Account Type',
+                          labelStyle: TextStyle(
+                            color: Colors.white60,
+                            fontSize: 15.5.sp,
+                          ),
+                          hintStyle: TextStyle(
+                            color: Colors.white38,
+                            fontSize: 15.sp,
+                          ),
+                          filled: true,
+                          fillColor: Colors.white.withValues(alpha: 0.05),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16.w,
+                            vertical: 18.h,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                            borderSide: const BorderSide(color: Colors.white24),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                            borderSide: const BorderSide(color: Colors.white24),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFC5A038),
+                            ),
+                          ),
+                          errorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                            borderSide: const BorderSide(
+                              color: Colors.redAccent,
+                            ),
+                          ),
+                          focusedErrorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14.r),
+                            borderSide: BorderSide(
+                              color: Colors.redAccent,
+                              width: 1.5.w,
+                            ),
+                          ),
+                        ),
+                        icon: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: const Color(0xFFC5A038),
+                          size: 24.sp,
+                        ),
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16.sp,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        hint: Text(
+                          'Select Account Type',
+                          style: TextStyle(
+                            color: Colors.white60,
+                            fontSize: 15.5.sp,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'user',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.person,
+                                  color: const Color(0xFFC5A038),
+                                  size: 20.sp,
+                                ),
+                                SizedBox(width: 10.w),
+                                const Text('User'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'company',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.business,
+                                  color: const Color(0xFFC5A038),
+                                  size: 20.sp,
+                                ),
+                                SizedBox(width: 10.w),
+                                const Text('Company'),
+                              ],
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'child',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.family_restroom,
+                                  color: const Color(0xFFC5A038),
+                                  size: 20.sp,
+                                ),
+                                SizedBox(width: 10.w),
+                                const Text('Child'),
+                              ],
+                            ),
+                          ),
+                        ],
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return 'Please select account type';
+                          }
+                          return null;
+                        },
+                        onChanged: (value) {
+                          setState(() {
+                            _selectedAccountType = value;
+                          });
+                        },
+                      ),
+                      SizedBox(height: 18.h),
 
                       // Email TextFormField
                       TextFormField(
@@ -553,8 +700,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               Navigator.push(
                                 context,
                                 CupertinoPageRoute(
-                                  builder: (context) =>
-                                      const ForgotPassWordScreen(),
+                                  builder: (context) => ForgotPassWordScreen(
+                                    initialRole: _selectedAccountType,
+                                  ),
                                 ),
                               );
                             },
@@ -618,7 +766,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                           loginFcmToken.isNotEmpty) {
                                         final box = Hive.isBoxOpen("userdata")
                                             ? Hive.box("userdata")
-                                            : await Hive.openBox("userdata");
+                                            : await SecureHiveHelper.openUserDataBox();
                                         await box.put(
                                           'fcm_token',
                                           loginFcmToken,
@@ -636,12 +784,57 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     final response = await service.loginData(
                                       email: _emailController.text.trim(),
                                       password: _passwordController.text.trim(),
+                                      role: _selectedAccountType,
                                     );
                                     if (response.success == true) {
+                                      final actualRole =
+                                          (response.data?.user?.role ??
+                                                  response.data?.role)
+                                              ?.toLowerCase()
+                                              .trim() ??
+                                          '';
+                                      final isAdultTransition =
+                                          response.requiresAdultReconsent ==
+                                              true ||
+                                          response
+                                                  .data
+                                                  ?.user
+                                                  ?.requiresAdultReconsent ==
+                                              true ||
+                                          actualRole == 'adult_pending_consent';
+                                      if (_selectedAccountType == 'company' &&
+                                          actualRole != 'company') {
+                                        showErrorSnackBar(
+                                          'This account is not a Company account. Please select User.',
+                                        );
+                                        return;
+                                      }
+                                      if (_selectedAccountType == 'user' &&
+                                          actualRole == 'company') {
+                                        showErrorSnackBar(
+                                          'This is a Company account. Please select Company.',
+                                        );
+                                        return;
+                                      }
+                                      if (_selectedAccountType == 'user' &&
+                                          actualRole == 'child') {
+                                        showErrorSnackBar(
+                                          'This is a Child account. Please select Child.',
+                                        );
+                                        return;
+                                      }
+                                      if (_selectedAccountType == 'child' &&
+                                          actualRole != 'child' &&
+                                          !isAdultTransition) {
+                                        showErrorSnackBar(
+                                          'This account is not a Child account. Please select the correct account type.',
+                                        );
+                                        return;
+                                      }
                                       await _saveOrClearCredentials();
                                       final box = Hive.isBoxOpen("userdata")
                                           ? Hive.box("userdata")
-                                          : await Hive.openBox("userdata");
+                                          : await SecureHiveHelper.openUserDataBox();
                                       await box.put(
                                         "token",
                                         response.data!.token,
@@ -678,10 +871,50 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         "email",
                                         response.data!.user!.email,
                                       );
-                                      await box.put(
-                                        "role",
-                                        response.data!.user!.role,
-                                      );
+                                      final resolvedRole =
+                                          response.data!.user?.role ??
+                                          response.data?.role ??
+                                          _selectedAccountType;
+                                      await box.put("role", resolvedRole);
+                                      if (response
+                                              .data
+                                              ?.user
+                                              ?.isCompanyPaymentCompleted !=
+                                          null) {
+                                        final paid = response
+                                            .data!
+                                            .user!
+                                            .isCompanyPaymentCompleted!;
+                                        await box.put(
+                                          "isCompanyPaymentCompleted",
+                                          paid,
+                                        );
+                                        await box.put(
+                                          "isPaymentPending",
+                                          actualRole == 'company' && !paid,
+                                        );
+                                      }
+                                      if (response
+                                              .data
+                                              ?.user
+                                              ?.companyProfileStatus !=
+                                          null) {
+                                        final cStatus = response
+                                            .data!
+                                            .user!
+                                            .companyProfileStatus!
+                                            .trim();
+                                        await box.put(
+                                          "companyProfileStatus",
+                                          cStatus,
+                                        );
+                                        await box.put(
+                                          "isCompanyProfileComplete",
+                                          cStatus.toLowerCase() == 'approved' ||
+                                              cStatus.toLowerCase() ==
+                                                  'pending',
+                                        );
+                                      }
                                       if (response.data?.user?.phone != null) {
                                         await box.put(
                                           "phone",
@@ -729,28 +962,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                           );
                                           return;
                                         }
-                                        final isLocationGranted =
-                                            await Permission.location.isGranted;
-                                        final isContactsGranted =
-                                            await Permission.contacts.isGranted;
-                                        if (!context.mounted) return;
-                                        if (!isLocationGranted ||
-                                            !isContactsGranted) {
-                                          Navigator.pushAndRemoveUntil(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) =>
-                                                  const RegistrationConsentScreen(),
-                                            ),
-                                            (route) => false,
-                                          );
-                                          return;
+                                        if (actualRole != 'company') {
+                                          final isLocationGranted =
+                                              await Permission
+                                                  .location
+                                                  .isGranted;
+                                          final isContactsGranted =
+                                              await Permission
+                                                  .contacts
+                                                  .isGranted;
+                                          if (!context.mounted) return;
+                                          if (!isLocationGranted ||
+                                              !isContactsGranted) {
+                                            Navigator.pushAndRemoveUntil(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) =>
+                                                    const RegistrationConsentScreen(),
+                                              ),
+                                              (route) => false,
+                                            );
+                                            return;
+                                          }
                                         }
-                                        if (response
-                                                .data
-                                                ?.user
-                                                ?.isProfileComplete ==
-                                            true) {
+                                        if (actualRole == 'company' ||
+                                            response
+                                                    .data
+                                                    ?.user
+                                                    ?.isProfileComplete ==
+                                                true) {
                                           Navigator.pushAndRemoveUntil(
                                             context,
                                             MaterialPageRoute(
@@ -773,6 +1013,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     } else if (response
                                             .isParentConsentPending ==
                                         true) {
+                                      if (_selectedAccountType == 'company') {
+                                        showErrorSnackBar(
+                                          'This account is not a Company account. Please select User.',
+                                        );
+                                        return;
+                                      }
                                       final childPh =
                                           response.data?.user?.phone ??
                                           _emailController.text.trim();
@@ -781,7 +1027,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                                       final pBox = Hive.isBoxOpen("userdata")
                                           ? Hive.box("userdata")
-                                          : await Hive.openBox("userdata");
+                                          : await SecureHiveHelper.openUserDataBox();
                                       await pBox.put("role", "child");
                                       await pBox.put(
                                         "isParentConsentApproved",
@@ -851,7 +1097,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                           final pBox =
                                               Hive.isBoxOpen("userdata")
                                               ? Hive.box("userdata")
-                                              : await Hive.openBox("userdata");
+                                              : await SecureHiveHelper.openUserDataBox();
                                           await pBox.put("role", "child");
                                           await pBox.put(
                                             "isParentConsentApproved",

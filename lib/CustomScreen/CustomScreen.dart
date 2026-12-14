@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
@@ -16,12 +17,14 @@ import 'package:track_loved/DrawerScreen/PostJobOpprtunities.dart';
 import 'package:track_loved/DrawerScreen/SearchLovedOnseScreen.dart';
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
-import 'package:track_loved/LoginScreen/RegisterScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/SettingScreen.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/RoleSwitchHelper.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
+import 'package:track_loved/core/Utils/key.dart';
 
-class AppDrawer extends StatelessWidget {
+class AppDrawer extends ConsumerWidget {
   final bool isHindi;
   const AppDrawer({super.key, required this.isHindi});
 
@@ -55,7 +58,8 @@ class AppDrawer extends StatelessWidget {
   }
 
   void _showCompanyRegistrationRequiredDialog(
-    BuildContext context, {
+    BuildContext context,
+    WidgetRef ref, {
     required bool isJobPosting,
   }) {
     showDialog(
@@ -83,7 +87,9 @@ class AppDrawer extends StatelessWidget {
               SizedBox(width: 12.w),
               Expanded(
                 child: Text(
-                  isHindi ? 'कंपनी खाता आवश्यक' : 'Company Account Required',
+                  isHindi
+                      ? 'कंपनी प्रोफ़ाइल पूरी करें'
+                      : 'Complete Company Profile',
                   style: GoogleFonts.outfit(
                     fontSize: 17.sp,
                     fontWeight: FontWeight.bold,
@@ -96,11 +102,11 @@ class AppDrawer extends StatelessWidget {
           content: Text(
             isHindi
                 ? (isJobPosting
-                    ? 'नौकरी के अवसर पोस्ट करने के लिए आपको साइन अप स्क्रीन पर कंपनी के रूप में रजिस्टर करना होगा और अपनी कंपनी प्रोफ़ाइल व KYC पूरा करना होगा।'
-                    : 'व्यापार के अवसर पोस्ट करने के लिए आपको साइन अप स्क्रीन पर कंपनी के रूप में रजिस्टर करना होगा और अपनी कंपनी प्रोफ़ाइल व KYC पूरा करना होगा।')
+                      ? 'नौकरी के अवसर पोस्ट करने के लिए अपनी कंपनी प्रोफ़ाइल पूरी करें। आपका पर्सनल अकाउंट सुरक्षित रहेगा।'
+                      : 'व्यापार के अवसर पोस्ट करने के लिए अपनी कंपनी प्रोफ़ाइल पूरी करें। आपका पर्सनल अकाउंट सुरक्षित रहेगा।')
                 : (isJobPosting
-                    ? 'To post job opportunities, please register as a Company on the Sign Up screen and complete your Company Profile & Corporate KYC.'
-                    : 'To post business opportunities, please register as a Company on the Sign Up screen and complete your Company Profile & Corporate KYC.'),
+                      ? 'To post job opportunities, please switch to Company mode and complete your Company Profile, Payment & Corporate KYC. Your personal account will stay safe.'
+                      : 'To post business opportunities, please switch to Company mode and complete your Company Profile, Payment & Corporate KYC. Your personal account will stay safe.'),
             style: GoogleFonts.outfit(
               fontSize: 14.5.sp,
               color: Colors.black87,
@@ -131,16 +137,17 @@ class AppDrawer extends StatelessWidget {
               onPressed: () {
                 Navigator.pop(dialogContext);
                 Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  CupertinoPageRoute(
-                    builder: (context) =>
-                        const SignUpScreen(initialAccountType: 'company'),
-                  ),
+                RoleSwitchHelper.switchAccountRole(
+                  context: navigatorKey.currentContext ?? context,
+                  ref: ref,
+                  targetRole: 'company',
+                  fromOpportunityPopup: true,
+                  isJobPosting: isJobPosting,
+                  isHindi: isHindi,
                 );
               },
               child: Text(
-                isHindi ? 'कंपनी रजिस्टर करें' : 'Sign Up as Company',
+                isHindi ? 'जारी रखें' : 'Continue',
                 style: GoogleFonts.outfit(
                   fontSize: 14.sp,
                   fontWeight: FontWeight.bold,
@@ -154,7 +161,7 @@ class AppDrawer extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final box = Hive.box('userdata');
     final name = box.get('name');
     final email = box.get('email');
@@ -280,20 +287,20 @@ class AppDrawer extends StatelessWidget {
 
           if (role == 'user' || role == 'child')
             _buildDrawerItem(
+              icon: Icons.people_alt,
+              title: isHindi ? 'नेटवर्किंग अनुरोध' : 'Networking Requests',
+              onTap: () {
+                _navigateToScreen(context, const NetworkingRequestScreen());
+              },
+            ),
+          if (role == 'user' || role == 'child')
+            _buildDrawerItem(
               icon: Icons.location_pin,
               title: isHindi
                   ? 'नेटवर्क स्थान अनुमतियाँ'
                   : 'Network Location Permissions',
               onTap: () {
                 _navigateToScreen(context, NetworkLocationPermissionsScreen());
-              },
-            ),
-          if (role == 'user' || role == 'child')
-            _buildDrawerItem(
-              icon: Icons.people_alt,
-              title: isHindi ? 'नेटवर्किंग अनुरोध' : 'Networking Requests',
-              onTap: () {
-                _navigateToScreen(context, const NetworkingRequestScreen());
               },
             ),
           if (role == 'user' || role == 'child')
@@ -308,8 +315,8 @@ class AppDrawer extends StatelessWidget {
             _buildDrawerItem(
               icon: Icons.business_center,
               title: isHindi
-                  ? 'व्यापार के अवसर खोजें'
-                  : 'Explore Business Opportunities',
+                  ? 'नौकरी और व्यापार के अवसर खोजें'
+                  : 'Explore Job and Business Opportunities',
               onTap: () {
                 _navigateToScreen(context, ExploreBusinessScreen());
               },
@@ -344,6 +351,7 @@ class AppDrawer extends StatelessWidget {
                 } else {
                   _showCompanyRegistrationRequiredDialog(
                     context,
+                    ref,
                     isJobPosting: false,
                   );
                 }
@@ -374,6 +382,7 @@ class AppDrawer extends StatelessWidget {
                 } else {
                   _showCompanyRegistrationRequiredDialog(
                     context,
+                    ref,
                     isJobPosting: true,
                   );
                 }
@@ -459,7 +468,10 @@ class AppDrawer extends StatelessWidget {
                       TextButton(
                         onPressed: () async {
                           // Immediately navigate to LoginScreen, replacing dialog and all screens
-                          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                          Navigator.of(
+                            context,
+                            rootNavigator: true,
+                          ).pushAndRemoveUntil(
                             CupertinoPageRoute(
                               builder: (context) => const LoginScreen(),
                             ),
@@ -471,7 +483,7 @@ class AppDrawer extends StatelessWidget {
 
                           final box = Hive.isBoxOpen("userdata")
                               ? Hive.box("userdata")
-                              : await Hive.openBox("userdata");
+                              : await SecureHiveHelper.openUserDataBox();
                           await box.clear();
                         },
                         child: Text(

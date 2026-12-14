@@ -10,23 +10,30 @@ String acceptResModelToJson(AcceptResModel data) => json.encode(data.toJson());
 
 class AcceptResModel {
     bool? success;
+    bool? parentApprovalRequired;
     String? message;
     Data? data;
 
     AcceptResModel({
         this.success,
+        this.parentApprovalRequired,
         this.message,
         this.data,
     });
 
     factory AcceptResModel.fromJson(Map<String, dynamic> json) => AcceptResModel(
         success: json["success"],
+        parentApprovalRequired: json["parentApprovalRequired"] is bool
+            ? json["parentApprovalRequired"] as bool
+            : null,
         message: json["message"],
         data: json["data"] == null ? null : Data.fromJson(json["data"]),
     );
 
     Map<String, dynamic> toJson() => {
         "success": success,
+        if (parentApprovalRequired != null)
+          "parentApprovalRequired": parentApprovalRequired,
         "message": message,
         "data": data?.toJson(),
     };
@@ -34,6 +41,7 @@ class AcceptResModel {
 
 class Data {
     String? id;
+    String? approvalId;
     ErId? senderId;
     ErId? receiverId;
     String? status;
@@ -45,6 +53,7 @@ class Data {
 
     Data({
         this.id,
+        this.approvalId,
         this.senderId,
         this.receiverId,
         this.status,
@@ -56,19 +65,21 @@ class Data {
     });
 
     factory Data.fromJson(Map<String, dynamic> json) => Data(
-        id: json["_id"],
-        senderId: json["senderId"] == null ? null : ErId.fromJson(json["senderId"]),
-        receiverId: json["receiverId"] == null ? null : ErId.fromJson(json["receiverId"]),
-        status: json["status"],
-        pairKey: json["pairKey"],
-        respondedAt: json["respondedAt"] == null ? null : DateTime.parse(json["respondedAt"]),
+        id: json["_id"]?.toString(),
+        approvalId: json["approvalId"]?.toString(),
+        senderId: json["senderId"] is Map<String, dynamic> ? ErId.fromJson(json["senderId"]) : null,
+        receiverId: json["receiverId"] is Map<String, dynamic> ? ErId.fromJson(json["receiverId"]) : null,
+        status: json["status"]?.toString(),
+        pairKey: json["pairKey"]?.toString(),
+        respondedAt: json["respondedAt"] == null ? null : DateTime.tryParse(json["respondedAt"].toString()),
         blockedBy: json["blockedBy"],
-        createdAt: json["createdAt"] == null ? null : DateTime.parse(json["createdAt"]),
-        updatedAt: json["updatedAt"] == null ? null : DateTime.parse(json["updatedAt"]),
+        createdAt: json["createdAt"] == null ? null : DateTime.tryParse(json["createdAt"].toString()),
+        updatedAt: json["updatedAt"] == null ? null : DateTime.tryParse(json["updatedAt"].toString()),
     );
 
     Map<String, dynamic> toJson() => {
         "_id": id,
+        if (approvalId != null) "approvalId": approvalId,
         "senderId": senderId?.toJson(),
         "receiverId": receiverId?.toJson(),
         "status": status,

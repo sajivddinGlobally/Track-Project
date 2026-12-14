@@ -5,11 +5,11 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 // Must be the same backend that serves the REST API: the parent's consent
 // link is handled there, and that server emits the approval event.
-// const String kSocketBaseUrl = 'https://loveable-backend-5qi0.onrender.com';
 const String kSocketBaseUrl = 'https://api.tracklovedones.com';
 
 const String _kConsentApprovedEventPrefix = 'parent_consent_approved';
@@ -170,7 +170,7 @@ class _WaitingParentApprovalScreenState
 
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
-        : await Hive.openBox('userdata');
+        : await SecureHiveHelper.openUserDataBox();
     await box.put('isParentConsentApproved', true);
     // Registration is complete: the child signs in fresh on the Login screen
     // (also keeps the app from reopening on this screen after a restart).

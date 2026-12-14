@@ -3126,16 +3126,6 @@ class _ExploreBusinessScreenState extends ConsumerState<ExploreBusinessScreen>
               ? item.companyType!
               : 'Business Partner');
 
-    final contactName = item.contactPersonName?.isNotEmpty == true
-        ? item.contactPersonName
-        : (item.ownerName.isNotEmpty ? item.ownerName : null);
-    final contactPhone = item.mobileNumber?.isNotEmpty == true
-        ? item.mobileNumber
-        : item.applicationContactPhone;
-    final contactEmail = item.businessEmail?.isNotEmpty == true
-        ? item.businessEmail
-        : item.applicationContactEmail;
-
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -3150,102 +3140,36 @@ class _ExploreBusinessScreenState extends ConsumerState<ExploreBusinessScreen>
             color: Colors.black87,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              item.isJob
-                  ? (_isHindi
-                        ? 'इस नौकरी अवसर के प्रतिनिधि से संपर्क करें:'
-                        : 'Get in touch with the employer for this job opening:')
-                  : (_isHindi
-                        ? 'इस विस्तार अवसर के प्रतिनिधि से संपर्क करें:'
-                        : 'Get in touch with the representative for this expansion opportunity:'),
-              style: TextStyle(fontSize: 13.sp, color: Colors.black54),
-            ),
-            SizedBox(height: 12.h),
-            Container(
-              padding: EdgeInsets.all(12.w),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF6F8FB),
-                borderRadius: BorderRadius.circular(10.r),
-                border: Border.all(color: const Color(0xFFE5E7EB)),
+        content: Container(
+          width: double.maxFinite,
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF6F8FB),
+            borderRadius: BorderRadius.circular(10.r),
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.check_circle_rounded,
+                size: 20.sp,
+                color: const Color(0xFF0B4F4A),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (contactName?.isNotEmpty == true) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.person,
-                          size: 16.sp,
-                          color: const Color(0xFF0B4F4A),
-                        ),
-                        SizedBox(width: 8.w),
-                        Expanded(
-                          child: Text(
-                            contactName!,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.5.sp,
-                              color: Colors.black87,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 8.h),
-                  ],
-                  if (contactPhone?.isNotEmpty == true) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.phone,
-                          size: 16.sp,
-                          color: const Color(0xFF0B4F4A),
-                        ),
-                        SizedBox(width: 8.w),
-                        Expanded(
-                          child: Text(
-                            contactPhone!,
-                            style: TextStyle(
-                              fontSize: 13.sp,
-                              color: Colors.black87,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 8.h),
-                  ],
-                  if (contactEmail?.isNotEmpty == true) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.email,
-                          size: 16.sp,
-                          color: const Color(0xFF0B4F4A),
-                        ),
-                        SizedBox(width: 8.w),
-                        Expanded(
-                          child: Text(
-                            contactEmail!,
-                            style: TextStyle(
-                              fontSize: 13.sp,
-                              color: Colors.black87,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Text(
+                  _isHindi
+                      ? 'आपका आवेदन सबमिट हो गया है।'
+                      : 'Your application is submitted.',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14.sp,
+                    color: Colors.black87,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
           ElevatedButton(

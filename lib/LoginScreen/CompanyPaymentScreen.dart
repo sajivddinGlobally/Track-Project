@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class CompanyPaymentScreen extends ConsumerStatefulWidget {
@@ -84,7 +85,7 @@ class _CompanyPaymentScreenState extends ConsumerState<CompanyPaymentScreen> {
       if (widget.token != null && widget.token!.isNotEmpty) {
         final box = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
         await box.put('token', widget.token);
       }
 
@@ -213,7 +214,7 @@ class _CompanyPaymentScreenState extends ConsumerState<CompanyPaymentScreen> {
           verifyRes.success == true) {
         final box = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
 
         await box.put('isCompanyPaymentCompleted', true);
         await box.put('isPaymentPending', false);

@@ -16,6 +16,7 @@ import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/font_scale_provider.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
 
 @pragma('vm:entry-point')
@@ -33,7 +34,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Hive.initFlutter();
-  await Hive.openBox("userdata");
+  await SecureHiveHelper.openUserDataBox();
 
   try {
     await Firebase.initializeApp();
@@ -50,20 +51,22 @@ void main() async {
 
 Future<void> _initFcmNotifications() async {
   try {
-    // Listen for token rotations (cache locally without syncing to backend on startup)
+    // Listen for token rotations and sync immediately to backend
     // ignore: deprecated_member_use
     FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
       log('[FCM] Token refreshed: $newToken');
       final box = Hive.isBoxOpen("userdata")
           ? Hive.box("userdata")
-          : await Hive.openBox("userdata");
+          : await SecureHiveHelper.openUserDataBox();
       await box.put('fcm_token', newToken);
+      await FcmNotificationService.syncFcmToken(newToken, force: true);
     });
 
-    // Handle foreground message presentation & banner
+    // Handle foreground message presentation, banner, and live badge/list refresh
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       log('[FCM] Foreground message received: ${message.notification?.title}');
       FcmNotificationService.showForegroundNotification(message);
+      FcmNotificationService.notifyNotificationsRefresh();
     });
 
     // Handle notification click when app opened from background
@@ -81,6 +84,12 @@ Future<void> _initFcmNotifications() async {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         FcmNotificationService.handleNotificationPayload(initialMessage.data);
       });
+    }
+
+    // Sync latest FCM token to backend on app launch (if user is logged in)
+    final currentToken = await FcmNotificationService.getFcmToken();
+    if (currentToken != null && currentToken.isNotEmpty) {
+      await FcmNotificationService.syncFcmToken(currentToken, force: true);
     }
   } catch (e) {
     log('[FCM] Error setting up FirebaseMessaging: $e');
@@ -175,9 +184,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             ? owned.map((e) => e.toString()).toList()
             : null,
       );
-    } else if (!_arePermissionsGranted) {
+    } else if (role != 'company' && !_arePermissionsGranted) {
       homeScreen = const RegistrationConsentScreen();
-    } else if (isProfileComplete == false) {
+    } else if (role != 'company' && isProfileComplete == false) {
       homeScreen = const ProfileScreen();
     } else {
       homeScreen = const DynamicDashboardScreen();

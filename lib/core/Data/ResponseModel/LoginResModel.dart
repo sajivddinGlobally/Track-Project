@@ -48,15 +48,21 @@ class LoginResModel {
 class Data {
   User? user;
   String? token;
+  String? role;
 
-  Data({this.user, this.token});
+  Data({this.user, this.token, this.role});
 
   factory Data.fromJson(Map<String, dynamic> json) => Data(
     user: json["user"] == null ? null : User.fromJson(json["user"]),
     token: json["token"],
+    role: json["role"]?.toString(),
   );
 
-  Map<String, dynamic> toJson() => {"user": user?.toJson(), "token": token};
+  Map<String, dynamic> toJson() => {
+    "user": user?.toJson(),
+    "token": token,
+    if (role != null) "role": role,
+  };
 }
 
 class User {
@@ -70,6 +76,8 @@ class User {
   bool? isVerified;
   bool? isProfileComplete;
   bool? requiresAdultReconsent;
+  bool? isCompanyPaymentCompleted;
+  String? companyProfileStatus;
 
   User({
     this.id,
@@ -82,10 +90,12 @@ class User {
     this.isVerified,
     this.isProfileComplete,
     this.requiresAdultReconsent,
+    this.isCompanyPaymentCompleted,
+    this.companyProfileStatus,
   });
 
   factory User.fromJson(Map<String, dynamic> json) => User(
-    id: json["id"],
+    id: json["id"] ?? json["_id"],
     name: json["name"],
     email: json["email"],
     phone: json["phone"],
@@ -95,6 +105,10 @@ class User {
     isVerified: json["isVerified"],
     isProfileComplete: json["isProfileComplete"],
     requiresAdultReconsent: json["requiresAdultReconsent"],
+    isCompanyPaymentCompleted: json["isCompanyPaymentCompleted"] is bool
+        ? json["isCompanyPaymentCompleted"] as bool
+        : null,
+    companyProfileStatus: json["companyProfileStatus"]?.toString(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -109,5 +123,9 @@ class User {
     "isProfileComplete": isProfileComplete,
     if (requiresAdultReconsent != null)
       "requiresAdultReconsent": requiresAdultReconsent,
+    if (isCompanyPaymentCompleted != null)
+      "isCompanyPaymentCompleted": isCompanyPaymentCompleted,
+    if (companyProfileStatus != null)
+      "companyProfileStatus": companyProfileStatus,
   };
 }

@@ -1,15 +1,18 @@
 import 'dart:developer';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/intl.dart';
+import 'package:track_loved/LoginScreen/CorporateConsentDialog.dart';
 import 'package:track_loved/LoginScreen/DpdpaPolicyDialog.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/LoginScreen/OtpVerifyScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class SignUpScreen extends ConsumerStatefulWidget {
@@ -36,21 +39,12 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
   String? _selectedAccountType; // "user" or "company"
   bool _agreedToTerms = false;
   DpdpaConsentResult? _dpdpaConsent;
+  CorporateConsentResult? _corporateConsent;
 
   // Age gate: true = 18+, false = under 18, null = not selected yet.
   // Sent to the API as `areYou18Plus`.
   bool? _isAdult;
   bool _submitAttempted = false;
-
-  // Documents / assets the 18+ user owns on their name.
-  // Sent to the API as `ownedAssetsOnName`.
-  static const List<(String value, String label, IconData icon)> _assetOptions =
-      [
-        ('pan_card', 'PAN Card', Icons.credit_card_rounded),
-        ('driving_licence', 'Driving Licence', Icons.badge_outlined),
-        ('two_wheeler', 'Two Wheeler', Icons.two_wheeler_rounded),
-      ];
-  final Set<String> _selectedAssets = {};
 
   /// Age gate applies only to "user" accounts, never to "company".
   bool get _isUserAccount => _selectedAccountType == 'user';
@@ -69,20 +63,92 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
     }
   }
 
+  void _handleParentAccountRequired(String? serverMessage) {
+    final msg = (serverMessage != null && serverMessage.trim().isNotEmpty)
+        ? serverMessage.trim()
+        : 'Parent account not found. Please ask your parent to register on the app first.';
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF002E29),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16.r),
+          side: const BorderSide(color: Color(0xFFE6C567), width: 1.2),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: EdgeInsets.all(8.w),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE6C567).withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.family_restroom_rounded,
+                color: const Color(0xFFE6C567),
+                size: 22.sp,
+              ),
+            ),
+            SizedBox(width: 10.w),
+            Expanded(
+              child: Text(
+                'Parent Account Required',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          msg,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.88),
+            fontSize: 13.5.sp,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE6C567),
+              foregroundColor: const Color(0xFF002E29),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8.r),
+              ),
+            ),
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text(
+              'OK',
+              style: TextStyle(fontSize: 13.5.sp, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _onAgeSelected(bool isAdult) {
     setState(() {
       _isAdult = isAdult;
-      if (!isAdult) _selectedAssets.clear();
     });
   }
 
   void _onAccountTypeChanged(String? value) {
+    final switchingType = _selectedAccountType != value;
     setState(() {
       _selectedAccountType = value;
       if (value != 'user') {
         // Company: no 18+ / Under 18 selection and no documents.
         _isAdult = null;
-        _selectedAssets.clear();
+      }
+      if (switchingType) {
+        _agreedToTerms = false;
+        _dpdpaConsent = null;
+        _corporateConsent = null;
       }
     });
   }
@@ -130,10 +196,42 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
   }
 
   Future<void> _showDpdpaPolicyDialog() async {
+    if (_selectedAccountType == 'company') {
+      final corpResult = await showDialog<CorporateConsentResult>(
+        context: context,
+        barrierDismissible: true,
+        builder: (context) => CorporateConsentDialog(
+          initialTermsAndPrivacyAccepted:
+              _corporateConsent?.termsAndPrivacyAccepted ?? false,
+          initialIntermediarySoleLiabilityAcknowledged:
+              _corporateConsent?.intermediarySoleLiabilityAcknowledged ?? false,
+          initialDpdpaPurposeAndErasureAccepted:
+              _corporateConsent?.dpdpaPurposeAndErasureAccepted ?? false,
+          initialZeroFeeAndLocationBlindnessWarranted:
+              _corporateConsent?.zeroFeeAndLocationBlindnessWarranted ?? false,
+        ),
+      );
+
+      if (corpResult != null && corpResult.agreed) {
+        setState(() {
+          _corporateConsent = corpResult;
+          _agreedToTerms = true;
+        });
+        try {
+          final box = Hive.isBoxOpen('userdata')
+              ? Hive.box('userdata')
+              : await SecureHiveHelper.openUserDataBox();
+          await box.put('company_registration_terms_accepted', true);
+        } catch (_) {}
+      }
+      return;
+    }
+
     final result = await showDialog<DpdpaConsentResult>(
       context: context,
       barrierDismissible: true,
       builder: (context) => DpdpaPolicyDialog(
+        isChild: _isChild,
         initialLanguageCode: _dpdpaConsent?.languageCode ?? 'en',
         initialLocationConsent:
             _dpdpaConsent?.consentLocationAndProfile ?? _agreedToTerms,
@@ -153,7 +251,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
       try {
         final box = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
         await box.put('consent_contacts_sharing', result.consentContacts);
       } catch (_) {}
     }
@@ -405,12 +503,6 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                             ),
                           ),
                         SizedBox(height: 18.h),
-
-                        // 18+: show owned documents / assets picker
-                        if (_isAdult == true) ...[
-                          _buildOwnedAssetsSection(),
-                          SizedBox(height: 18.h),
-                        ],
                       ],
 
                       customTextField(
@@ -614,6 +706,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                   } else {
                                     setState(() {
                                       _agreedToTerms = false;
+                                      _corporateConsent = null;
                                     });
                                   }
                                 },
@@ -632,7 +725,9 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                     ),
                                     children: [
                                       TextSpan(
-                                        text: 'Terms & Conditions',
+                                        text: _selectedAccountType == 'company'
+                                            ? 'Corporate Terms of Use'
+                                            : 'Terms & Conditions',
                                         style: TextStyle(
                                           color: const Color(0xFFD4AF37),
                                           fontWeight: FontWeight.bold,
@@ -642,7 +737,9 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                       ),
                                       const TextSpan(text: ' & '),
                                       TextSpan(
-                                        text: 'Privacy Policy (DPDPA)',
+                                        text: _selectedAccountType == 'company'
+                                            ? 'Corporate Privacy Policy'
+                                            : 'Privacy Policy (DPDPA)',
                                         style: TextStyle(
                                           color: const Color(0xFFD4AF37),
                                           fontWeight: FontWeight.bold,
@@ -661,7 +758,9 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                 size: 18.sp,
                                 color: const Color(0xFFD4AF37),
                               ),
-                              tooltip: 'Read & Change Language',
+                              tooltip: _selectedAccountType == 'company'
+                                  ? 'Read Corporate Terms & Privacy Policy'
+                                  : 'Read & Change Language',
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
                               onPressed: _showDpdpaPolicyDialog,
@@ -706,14 +805,6 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                     );
                                     return;
                                   }
-                                  if (_isUserAccount &&
-                                      _isAdult == true &&
-                                      _selectedAssets.isEmpty) {
-                                    showErrorSnackBar(
-                                      'Please select at least one document on your name',
-                                    );
-                                    return;
-                                  }
                                   if (!_agreedToTerms) {
                                     showErrorSnackBar(
                                       'Please accept the Terms & Conditions and Privacy Policy to proceed',
@@ -725,6 +816,12 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                     setState(() {
                                       isLoading = true;
                                     });
+                                    final selectedRole =
+                                        _selectedAccountType == 'company'
+                                        ? 'company'
+                                        : _isChild
+                                        ? 'child'
+                                        : 'user';
                                     final service = ref.read(
                                       authServiceProvider,
                                     );
@@ -733,21 +830,10 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                       password: _passwordController.text.trim(),
                                       name: _nameConatroller.text.trim(),
                                       phone: _phoneConatroller.text.trim(),
-                                      role: _selectedAccountType == 'company'
-                                          ? 'company'
-                                          : _isChild
-                                          ? 'child'
-                                          : 'user',
+                                      role: selectedRole,
                                       // Not sent for company accounts
                                       areYou18Plus: _isUserAccount
                                           ? _isAdult
-                                          : null,
-                                      ownedAssetsOnName:
-                                          _isUserAccount && _isAdult == true
-                                          ? _assetOptions
-                                                .map((o) => o.$1)
-                                                .where(_selectedAssets.contains)
-                                                .toList()
                                           : null,
                                       parentPhone: _isChild
                                           ? _parentPhoneController.text.trim()
@@ -756,7 +842,12 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                           ? _dobController.text.trim()
                                           : null,
                                     );
-                                    if (response.success == true) {
+                                    if (response.parentAccountRequired ==
+                                        true) {
+                                      _handleParentAccountRequired(
+                                        response.message,
+                                      );
+                                    } else if (response.success == true) {
                                       showSuccessSnackBar(
                                         response.message ??
                                             ("OTP sent successfully"),
@@ -777,10 +868,21 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                                             .trim()
                                                       : null,
                                                   isChild: _isChild,
+                                                  role: selectedRole,
                                                 ),
                                           ),
                                         );
                                       }
+                                    }
+                                  } on DioException catch (e) {
+                                    log(e.toString());
+                                    final resData = e.response?.data;
+                                    if (resData is Map &&
+                                        resData['parentAccountRequired'] ==
+                                            true) {
+                                      _handleParentAccountRequired(
+                                        resData['message']?.toString(),
+                                      );
                                     }
                                   } catch (e) {
                                     log(e.toString());
@@ -916,124 +1018,6 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                 subtitle,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white60, fontSize: 11.5.sp),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOwnedAssetsSection() {
-    const goldColor = Color(0xFFD4AF37);
-    final showError = _submitAttempted && _selectedAssets.isEmpty;
-
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(14.r),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
-        borderRadius: BorderRadius.circular(14.r),
-        border: Border.all(
-          color: showError
-              ? Colors.redAccent
-              : Colors.white.withValues(alpha: 0.12),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.folder_shared_outlined, color: goldColor, size: 20.sp),
-              SizedBox(width: 8.w),
-              Expanded(
-                child: Text(
-                  'Documents on Your Name',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15.sp,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 4.h),
-          Text(
-            'Select all documents / assets registered in your name',
-            style: TextStyle(color: Colors.white60, fontSize: 12.5.sp),
-          ),
-          SizedBox(height: 12.h),
-          for (final option in _assetOptions)
-            _buildAssetTile(option.$1, option.$2, option.$3),
-          if (showError)
-            Padding(
-              padding: EdgeInsets.only(top: 2.h, left: 2.w),
-              child: Text(
-                'Please select at least one document',
-                style: TextStyle(color: Colors.redAccent, fontSize: 13.sp),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAssetTile(String value, String label, IconData icon) {
-    const greenColor = Color(0xFF00E676);
-    final selected = _selectedAssets.contains(value);
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: 8.h),
-      child: GestureDetector(
-        onTap: () {
-          setState(() {
-            if (selected) {
-              _selectedAssets.remove(value);
-            } else {
-              _selectedAssets.add(value);
-            }
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
-          decoration: BoxDecoration(
-            color: selected
-                ? greenColor.withValues(alpha: 0.10)
-                : Colors.white.withValues(alpha: 0.03),
-            borderRadius: BorderRadius.circular(12.r),
-            border: Border.all(
-              color: selected
-                  ? greenColor.withValues(alpha: 0.6)
-                  : Colors.white24,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                color: selected ? greenColor : Colors.white60,
-                size: 22.sp,
-              ),
-              SizedBox(width: 12.w),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15.sp,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-              Icon(
-                selected
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                color: selected ? greenColor : Colors.white38,
-                size: 22.sp,
               ),
             ],
           ),

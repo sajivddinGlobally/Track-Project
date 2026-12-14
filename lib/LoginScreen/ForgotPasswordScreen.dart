@@ -8,7 +8,8 @@ import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class ForgotPassWordScreen extends ConsumerStatefulWidget {
-  const ForgotPassWordScreen({super.key});
+  final String? initialRole;
+  const ForgotPassWordScreen({super.key, this.initialRole});
 
   @override
   ConsumerState<ForgotPassWordScreen> createState() =>
@@ -180,24 +181,24 @@ class _ForgotPassWordScreenState extends ConsumerState<ForgotPassWordScreen> {
                               final service = ref.read(authServiceProvider);
                               final response = await service.forgetPasswordData(
                                 email: _emailController.text.trim(),
+                                role: widget.initialRole,
                               );
                               if (response.success == true) {
-                                if (response.success == true) {
-                                  showSuccessSnackBar(
-                                    response.message ?? "Sucess",
+                                showSuccessSnackBar(
+                                  response.message ?? "Sucess",
+                                );
+                                if (context.mounted) {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) =>
+                                          ForgotPasswordOtpVerifyScreen(
+                                            email: _emailController.text
+                                                .trim(),
+                                            role: widget.initialRole,
+                                          ),
+                                    ),
                                   );
-                                  if (context.mounted) {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) =>
-                                            ForgotPasswordOtpVerifyScreen(
-                                              email: _emailController.text
-                                                  .trim(),
-                                            ),
-                                      ),
-                                    );
-                                  }
                                 }
                               }
                             } catch (e) {

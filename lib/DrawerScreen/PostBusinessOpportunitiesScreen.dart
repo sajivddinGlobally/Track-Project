@@ -895,8 +895,8 @@ class PostBusinessOpportunitiesScreenState
                               ? 'व्यापारिक ईमेल *'
                               : 'Business Email *',
                           hintText: _isHindi
-                              ? 'उदा. rahul@example.com'
-                              : 'e.g. rahul@example.com',
+                              ? 'उदा. contact@yourbusiness.in'
+                              : 'e.g. contact@yourbusiness.in',
                           validatorMsg: _isHindi
                               ? 'ईमेल दर्ज करें'
                               : 'Enter email address',

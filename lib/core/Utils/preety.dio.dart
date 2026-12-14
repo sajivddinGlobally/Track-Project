@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
@@ -13,22 +15,24 @@ bool isLoveTrackToLogin = false;
 
 Dio createDio() {
   Dio dio = Dio();
-  dio.interceptors.add(
-    PrettyDioLogger(
-      requestBody: true,
-      requestHeader: true,
-      responseBody: true,
-      responseHeader: true,
-      error: true,
-      compact: true,
-    ),
-  );
+  if (kDebugMode) {
+    dio.interceptors.add(
+      PrettyDioLogger(
+        requestBody: true,
+        requestHeader: true,
+        responseBody: true,
+        responseHeader: true,
+        error: true,
+        compact: true,
+      ),
+    );
+  }
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) async {
         final box = Hive.isBoxOpen("userdata")
             ? Hive.box("userdata")
-            : await Hive.openBox("userdata");
+            : await SecureHiveHelper.openUserDataBox();
         final token = box.get("token");
 
         options.headers.addAll({
@@ -48,7 +52,7 @@ Dio createDio() {
 
           final box = Hive.isBoxOpen("userdata")
               ? Hive.box("userdata")
-              : await Hive.openBox("userdata");
+              : await SecureHiveHelper.openUserDataBox();
 
           await box.delete("token");
 
@@ -249,7 +253,13 @@ Dio createDio() {
         }
         log("FINAL API ERROR MESSAGE: $message");
 
-        showErrorSnackBar(message);
+        final resPayload = error.response?.data;
+        final isParentAccountRequired =
+            resPayload is Map && resPayload['parentAccountRequired'] == true;
+        if (error.requestOptions.extra['suppressErrorSnackbar'] != true &&
+            !isParentAccountRequired) {
+          showErrorSnackBar(message);
+        }
 
         return handler.next(error);
       },

@@ -7,7 +7,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:track_loved/HomeScreen/DashboardScreen.dart';
 import 'package:track_loved/LoginScreen/DpdpaPolicyDialog.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
-import 'package:track_loved/core/Data/BodyModel/UpdateConsentsBodyModel.dart';
+import 'package:track_loved/core/Data/BodyModel/CompleteAdultReconsentBodyModel.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class AdultOnboardingScreen extends ConsumerStatefulWidget {
@@ -21,16 +22,17 @@ class AdultOnboardingScreen extends ConsumerStatefulWidget {
 class _AdultOnboardingScreenState extends ConsumerState<AdultOnboardingScreen> {
   bool _agreedToAdultTerms = false;
   bool _shareLocationWithParent = false;
+  bool _jobMarketplaceConsent = false;
   bool _isLoading = false;
 
   Future<void> _openPrivacyPolicyDialog() async {
     final result = await showDialog<DpdpaConsentResult>(
       context: context,
       barrierDismissible: true,
-      builder: (context) => const DpdpaPolicyDialog(
+      builder: (context) => DpdpaPolicyDialog(
         initialLanguageCode: 'en',
         initialLocationConsent: true,
-        initialMarketplaceConsent: false,
+        initialMarketplaceConsent: _jobMarketplaceConsent,
         initialContactsConsent: false,
         initialParentalConsent: false,
       ),
@@ -39,6 +41,7 @@ class _AdultOnboardingScreenState extends ConsumerState<AdultOnboardingScreen> {
     if (result != null && result.agreed) {
       setState(() {
         _agreedToAdultTerms = true;
+        _jobMarketplaceConsent = result.consentMarketplace;
       });
     }
   }
@@ -58,26 +61,48 @@ class _AdultOnboardingScreenState extends ConsumerState<AdultOnboardingScreen> {
     try {
       final authService = ref.read(authServiceProvider);
 
-      // 1. Update consents on backend (realTimeLocation as per toggle)
-      try {
-        await authService.updateConsentsData(
-          UpdateConsentsBodyModel(
-            realTimeLocation: _shareLocationWithParent,
-            jobMarketplace: false,
-            analytics: true,
-          ),
+      // 1. Complete 18+ Adult Re-consent on backend
+      final response = await authService.completeAdultReconsentData(
+        CompleteAdultReconsentBodyModel(
+          termsAccepted: true,
+          realTimeLocation: _shareLocationWithParent,
+          jobMarketplace: _jobMarketplaceConsent,
+          analytics: false,
+        ),
+      );
+
+      if (response.success != true) {
+        throw Exception(
+          response.message ?? 'Failed to complete adult re-consent',
         );
-      } catch (apiErr) {
-        log('[AdultOnboarding] Consent update API warning: $apiErr');
       }
 
-      // 2. Update local Hive state to clear age-out gate
+      // 2. Update local Hive session/state from 200 OK response
+      final updatedUser = response.data?.user;
       final box = Hive.isBoxOpen('userdata')
           ? Hive.box('userdata')
-          : await Hive.openBox('userdata');
+          : await SecureHiveHelper.openUserDataBox();
 
-      await box.put('requiresAdultReconsent', false);
-      await box.put('role', 'user');
+      await box.put(
+        'requiresAdultReconsent',
+        updatedUser?.requiresAdultReconsent ?? false,
+      );
+      await box.put(
+        'role',
+        (updatedUser?.role != null && updatedUser!.role!.isNotEmpty)
+            ? updatedUser.role
+            : 'user',
+      );
+      if (updatedUser?.adult != null) {
+        await box.put('adult', updatedUser!.adult);
+      }
+      if (updatedUser?.isOver18 != null) {
+        await box.put('isOver18', updatedUser!.isOver18);
+      }
+      if (updatedUser?.isProfileComplete != null) {
+        await box.put('isProfileComplete', updatedUser!.isProfileComplete);
+      }
+      await box.put('consent_location_sharing', _shareLocationWithParent);
 
       if (!mounted) return;
 

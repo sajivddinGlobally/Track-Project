@@ -8,6 +8,7 @@ import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/ResponseModel/ChatHistoryResModel.dart';
 import 'package:track_loved/core/Network/ChatSocketService.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 
 class MessageScreen extends ConsumerStatefulWidget {
   final String receiverId;
@@ -58,7 +59,7 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
   Future<void> _loadCurrentUser() async {
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
-        : await Hive.openBox('userdata');
+        : await SecureHiveHelper.openUserDataBox();
     if (mounted) {
       setState(() {
         _currentUserId = box.get('id')?.toString() ?? '';

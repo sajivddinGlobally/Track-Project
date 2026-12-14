@@ -27,6 +27,7 @@ class DpdpaPolicyDialog extends StatefulWidget {
   final bool initialMarketplaceConsent;
   final bool initialContactsConsent;
   final bool initialParentalConsent;
+  final bool isChild;
 
   const DpdpaPolicyDialog({
     super.key,
@@ -35,6 +36,7 @@ class DpdpaPolicyDialog extends StatefulWidget {
     this.initialMarketplaceConsent = false,
     this.initialContactsConsent = false,
     this.initialParentalConsent = false,
+    this.isChild = false,
   });
 
   @override
@@ -86,7 +88,10 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final langData = DpdpaTranslations.get(_selectedLanguageCode);
+    final langData = DpdpaTranslations.getForAccount(
+      _selectedLanguageCode,
+      isChild: widget.isChild,
+    );
 
     final String currentTitle = langData.title;
     final String currentSubtitle = langData.subtitle;

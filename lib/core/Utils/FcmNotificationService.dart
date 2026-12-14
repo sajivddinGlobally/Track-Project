@@ -14,6 +14,8 @@ import 'package:track_loved/MessageScreen/MessageScreen.dart';
 import 'package:track_loved/core/AuthService/AuthService.dart';
 import 'package:track_loved/core/Data/ResponseModel/LocationSharingReceivedResModel.dart';
 import 'package:track_loved/core/Network/ApiStateNetwork.dart';
+import 'package:track_loved/core/Utils/ChildPendingApprovalHelper.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
 import 'package:track_loved/core/Utils/preety.dio.dart';
 
@@ -33,6 +35,24 @@ class FcmNotificationService {
 
   static void notifyDashboardRefresh() {
     dashboardRefreshNotifier.value++;
+  }
+
+  /// Notifier triggered when a foreground FCM push or socket event arrives,
+  /// refreshing the unread notification badge and list.
+  static final ValueNotifier<int> notificationRefreshNotifier =
+      ValueNotifier<int>(0);
+
+  static void notifyNotificationsRefresh() {
+    notificationRefreshNotifier.value++;
+  }
+
+  /// Notifier triggered when a parent_approval_result or child_action_approval
+  /// notification arrives, refreshing pending requests, approvals, and lists.
+  static final ValueNotifier<int> childApprovalRefreshNotifier =
+      ValueNotifier<int>(0);
+
+  static void notifyChildApprovalRefresh() {
+    childApprovalRefreshNotifier.value++;
   }
 
   /// Tracks the userId of the chat currently opened by the user.
@@ -180,7 +200,7 @@ class FcmNotificationService {
       // Check if user is authenticated: if logged out, do not show any notification or sound
       final box = Hive.isBoxOpen('userdata')
           ? Hive.box('userdata')
-          : await Hive.openBox('userdata');
+          : await SecureHiveHelper.openUserDataBox();
       final userToken = box.get('token')?.toString();
       if (userToken == null || userToken.isEmpty) {
         log(
@@ -245,6 +265,17 @@ class FcmNotificationService {
       // If an expiring permission notification arrives, trigger real-time dashboard refresh
       if (isExpiringAlert) {
         notifyDashboardRefresh();
+      }
+
+      if (type == 'parent_approval_result') {
+        await ChildPendingApprovalHelper.clearFromNotificationData(data);
+        notifyChildApprovalRefresh();
+        notifyDashboardRefresh();
+        notifyNotificationsRefresh();
+      } else if (type == 'child_action_approval') {
+        notifyChildApprovalRefresh();
+        notifyDashboardRefresh();
+        notifyNotificationsRefresh();
       }
 
       // If user took action in last 24 hours, completely suppress location reminder notification
@@ -354,7 +385,7 @@ class FcmNotificationService {
       // Check if user is authenticated: if logged out, do not show any notification or sound
       final box = Hive.isBoxOpen('userdata')
           ? Hive.box('userdata')
-          : await Hive.openBox('userdata');
+          : await SecureHiveHelper.openUserDataBox();
       final userToken = box.get('token')?.toString();
       if (userToken == null || userToken.isEmpty) {
         log(
@@ -395,7 +426,7 @@ class FcmNotificationService {
       try {
         final box = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
 
         if (isLocationReminder) {
           final dismissedUntilStr = box
@@ -507,7 +538,7 @@ class FcmNotificationService {
       if (token != null && token.isNotEmpty) {
         final box = Hive.isBoxOpen("userdata")
             ? Hive.box("userdata")
-            : await Hive.openBox("userdata");
+            : await SecureHiveHelper.openUserDataBox();
         await box.put('fcm_token', token);
       }
       return token;
@@ -515,7 +546,7 @@ class FcmNotificationService {
       log('[FCM] Error fetching FCM token: $e');
       final box = Hive.isBoxOpen("userdata")
           ? Hive.box("userdata")
-          : await Hive.openBox("userdata");
+          : await SecureHiveHelper.openUserDataBox();
       return box.get('fcm_token')?.toString();
     }
   }
@@ -530,7 +561,7 @@ class FcmNotificationService {
     try {
       final box = Hive.isBoxOpen('userdata')
           ? Hive.box('userdata')
-          : await Hive.openBox('userdata');
+          : await SecureHiveHelper.openUserDataBox();
 
       final userToken = box.get('token')?.toString();
       if (userToken == null || userToken.isEmpty) {
@@ -596,7 +627,7 @@ class FcmNotificationService {
 
       final box = Hive.isBoxOpen('userdata')
           ? Hive.box('userdata')
-          : await Hive.openBox('userdata');
+          : await SecureHiveHelper.openUserDataBox();
       await box.delete('fcm_token');
       await box.delete('synced_fcm_token');
 
@@ -702,6 +733,36 @@ class FcmNotificationService {
       nav.push(
         MaterialPageRoute(builder: (_) => const NetworkingRequestScreen()),
       );
+    } else if (type == 'child_action_approval') {
+      notifyChildApprovalRefresh();
+      notifyDashboardRefresh();
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const DynamicDashboardScreen()),
+        (route) => false,
+      );
+    } else if (type == 'parent_approval_result') {
+      ChildPendingApprovalHelper.clearFromNotificationData(data).then((_) {
+        notifyChildApprovalRefresh();
+        notifyDashboardRefresh();
+      });
+      final actionType = data['actionType']?.toString().toLowerCase() ?? '';
+      if (actionType == 'accept_invite' || actionType == 'send_invite') {
+        nav.push(
+          MaterialPageRoute(builder: (_) => const NetworkingRequestScreen()),
+        );
+      } else if (actionType == 'location_share_on' ||
+          actionType == 'location_share_off') {
+        nav.push(
+          MaterialPageRoute(
+            builder: (_) => const NetworkLocationPermissionsScreen(),
+          ),
+        );
+      } else {
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const DynamicDashboardScreen()),
+          (route) => false,
+        );
+      }
     } else if (type == 'location_reminder' ||
         screen == 'networklocationpermissions') {
       nav.push(

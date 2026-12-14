@@ -10,12 +10,14 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:track_loved/HomeScreen/DashboardScreen.dart';
+import 'package:track_loved/LoginScreen/AdultOnboardingScreen.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/ProfileScreen/provider/getMyProfileProvider.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/UpdateProfileBodyModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getMyProfileModel.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -206,8 +208,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
 
     final isValid =
-        _schoolController.text.trim().isNotEmpty &&
-        _locationController.text.trim().isNotEmpty &&
         _mobileController.text.trim().isNotEmpty &&
         _currentAddressController.text.trim().isNotEmpty &&
         _cityController.text.trim().isNotEmpty &&
@@ -221,6 +221,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         _isFormValid = isValid;
       });
     }
+  }
+
+  bool _isCompanyRole([User? user]) {
+    final apiRole = user?.role?.trim().toLowerCase();
+    if (apiRole != null && apiRole.isNotEmpty) {
+      return apiRole == 'company';
+    }
+    if (Hive.isBoxOpen('userdata')) {
+      return Hive.box('userdata')
+              .get('role')
+              ?.toString()
+              .trim()
+              .toLowerCase() ==
+          'company';
+    }
+    return false;
   }
 
   void _populateUserData(User user) {
@@ -859,6 +875,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<GetMyProfileModel>>(getMyProfileProvider, (_, next) {
+      final pUser = next.asData?.value.data?.user;
+      if (pUser == null) return;
+      final needsAdultReconsent =
+          pUser.requiresAdultReconsent == true ||
+          pUser.role?.toLowerCase() == 'adult_pending_consent';
+      if (needsAdultReconsent) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          final box = Hive.isBoxOpen('userdata')
+              ? Hive.box('userdata')
+              : await SecureHiveHelper.openUserDataBox();
+          await box.put('requiresAdultReconsent', true);
+          await box.put('role', 'adult_pending_consent');
+          await box.put('consent_location_sharing', false);
+          if (!context.mounted) return;
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const AdultOnboardingScreen(),
+            ),
+            (route) => false,
+          );
+        });
+      }
+    });
+
     final asyncState = ref.watch(getMyProfileProvider);
     return Scaffold(
       body: Container(
@@ -958,8 +1000,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             const SizedBox(height: 35),
                             _buildHeaderProfileCard(user),
                             const SizedBox(height: 16),
-                            _buildMandatoryInfoCard(),
-                            const SizedBox(height: 16),
+                            if (!_isCompanyRole(user)) ...[
+                              _buildMandatoryInfoCard(),
+                              const SizedBox(height: 16),
+                            ],
                             _buildContactInfoCard(),
                             const SizedBox(height: 16),
                             _buildAddressCard(),
@@ -1219,14 +1263,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: Colors.red.withValues(alpha: 0.1),
+                  color: Colors.white.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  _isHindi ? 'आवश्यक *' : 'Required *',
+                  _isHindi ? 'वैकल्पिक' : 'Optional',
                   style: const TextStyle(
                     fontSize: 10,
-                    color: Colors.redAccent,
+                    color: Colors.white70,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1237,33 +1281,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _buildDetailRow(
             icon: Icons.school_outlined,
             title: _isHindi
-                ? 'स्कूल / विश्वविद्यालय का नाम *'
-                : 'School / University Name *',
+                ? 'स्कूल / विश्वविद्यालय का नाम (वैकल्पिक)'
+                : 'School / University Name (Optional)',
             controller: _schoolController,
             focusNode: _schoolFocusNode,
-            validator: (val) {
-              if (val == null || val.trim().isEmpty) {
-                return _isHindi
-                    ? 'कृपया स्कूल / विश्वविद्यालय का नाम दर्ज करें'
-                    : 'Please enter school / university name';
-              }
-              return null;
-            },
           ),
           const Divider(color: Colors.white12, height: 20),
           _buildDetailRow(
             icon: Icons.location_on_outlined,
-            title: _isHindi ? 'परिसर का स्थान *' : 'Campus Location *',
+            title: _isHindi
+                ? 'परिसर का स्थान (वैकल्पिक)'
+                : 'Campus Location (Optional)',
             controller: _locationController,
             focusNode: _locationFocusNode,
-            validator: (val) {
-              if (val == null || val.trim().isEmpty) {
-                return _isHindi
-                    ? 'कृपया परिसर का स्थान दर्ज करें'
-                    : 'Please enter campus location';
-              }
-              return null;
-            },
           ),
           const Divider(color: Colors.white12, height: 20),
           _buildDetailRow(
@@ -1576,6 +1606,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const Divider(color: Colors.white12, height: 20),
 
+          _buildStateDropdown(
+            title: _isHindi ? 'वर्तमान राज्य *' : 'Current State *',
+            selectedState: _selectedCurrentState,
+            onChanged: (val) {
+              setState(() {
+                _selectedCurrentState = val;
+                if (_sameAsCurrentAddress) {
+                  _selectedPermanentState = val;
+                }
+              });
+              _validateForm();
+            },
+            validator: (val) {
+              if (val == null || val.isEmpty) {
+                return _isHindi ? 'कृपया राज्य चुनें' : 'Please select state';
+              }
+              return null;
+            },
+          ),
+          const Divider(color: Colors.white12, height: 20),
+
           _buildDetailRow(
             icon: Icons.location_city,
             title: _isHindi ? 'वर्तमान शहर *' : 'Current City *',
@@ -1592,27 +1643,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             validator: (val) {
               if (val == null || val.trim().isEmpty) {
                 return _isHindi ? 'कृपया शहर दर्ज करें' : 'Please enter city';
-              }
-              return null;
-            },
-          ),
-          const Divider(color: Colors.white12, height: 20),
-
-          _buildStateDropdown(
-            title: _isHindi ? 'वर्तमान राज्य *' : 'Current State *',
-            selectedState: _selectedCurrentState,
-            onChanged: (val) {
-              setState(() {
-                _selectedCurrentState = val;
-                if (_sameAsCurrentAddress) {
-                  _selectedPermanentState = val;
-                }
-              });
-              _validateForm();
-            },
-            validator: (val) {
-              if (val == null || val.isEmpty) {
-                return _isHindi ? 'कृपया राज्य चुनें' : 'Please select state';
               }
               return null;
             },
@@ -1774,24 +1804,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const Divider(color: Colors.white12, height: 20),
 
-          _buildDetailRow(
-            icon: Icons.location_city_outlined,
-            title: _isHindi ? 'स्थाई शहर *' : 'Permanent City *',
-            controller: _permanentCityController,
-            focusNode: _permanentCityFocusNode,
-            readOnly: _sameAsCurrentAddress,
-            onChanged: (val) => _validateForm(),
-            validator: (val) {
-              if (val == null || val.trim().isEmpty) {
-                return _isHindi
-                    ? 'कृपया स्थाई शहर दर्ज करें'
-                    : 'Please enter permanent city';
-              }
-              return null;
-            },
-          ),
-          const Divider(color: Colors.white12, height: 20),
-
           _buildStateDropdown(
             title: _isHindi ? 'स्थाई राज्य *' : 'Permanent State *',
             selectedState: _selectedPermanentState,
@@ -1807,6 +1819,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 return _isHindi
                     ? 'कृपया स्थाई राज्य चुनें'
                     : 'Please select permanent state';
+              }
+              return null;
+            },
+          ),
+          const Divider(color: Colors.white12, height: 20),
+
+          _buildDetailRow(
+            icon: Icons.location_city_outlined,
+            title: _isHindi ? 'स्थाई शहर *' : 'Permanent City *',
+            controller: _permanentCityController,
+            focusNode: _permanentCityFocusNode,
+            readOnly: _sameAsCurrentAddress,
+            onChanged: (val) => _validateForm(),
+            validator: (val) {
+              if (val == null || val.trim().isEmpty) {
+                return _isHindi
+                    ? 'कृपया स्थाई शहर दर्ज करें'
+                    : 'Please enter permanent city';
               }
               return null;
             },
@@ -2329,9 +2359,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         phone: _mobileController.text.trim(),
         isVerified: _isMobileVerified,
         profileImage: profileImageUrl,
-        school: _schoolController.text.trim(),
-        campusLocation: _locationController.text.trim(),
-        graduationYear: _yearController.text.trim().isNotEmpty
+        school:
+            (!_isCompanyRole() && _schoolController.text.trim().isNotEmpty)
+            ? _schoolController.text.trim()
+            : null,
+        campusLocation:
+            (!_isCompanyRole() && _locationController.text.trim().isNotEmpty)
+            ? _locationController.text.trim()
+            : null,
+        graduationYear:
+            (!_isCompanyRole() && _yearController.text.trim().isNotEmpty)
             ? _yearController.text.trim()
             : null,
         currentAddress: _currentAddressController.text.trim(),

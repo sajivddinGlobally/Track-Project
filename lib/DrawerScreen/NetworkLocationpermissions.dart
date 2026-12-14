@@ -11,6 +11,8 @@ import 'package:track_loved/core/Data/ResponseModel/trackFriendModel.dart';
 import 'package:track_loved/DrawerScreen/provider/NetworkLocationPermissionsProvider.dart';
 
 import '../core/Data/BodyModel/TriggerSosBodyModel.dart';
+import '../core/Utils/ChildPendingApprovalHelper.dart';
+import '../core/Utils/FcmNotificationService.dart';
 import '../core/Utils/showMessage.dart';
 
 class NetworkLocationPermissionsScreen extends ConsumerStatefulWidget {
@@ -36,6 +38,15 @@ class _NetworkLocationPermissionsScreenState
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    FcmNotificationService.childApprovalRefreshNotifier.addListener(
+      _onChildApprovalResult,
+    );
+  }
+
+  void _onChildApprovalResult() {
+    if (!mounted) return;
+    setState(() {});
+    ref.invalidate(networkLocationPermissionsProvider);
   }
 
   void _onScroll() {
@@ -79,6 +90,9 @@ class _NetworkLocationPermissionsScreenState
 
   @override
   void dispose() {
+    FcmNotificationService.childApprovalRefreshNotifier.removeListener(
+      _onChildApprovalResult,
+    );
     _debounceTimer?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -601,9 +615,15 @@ class _NetworkLocationPermissionsScreenState
 
   Widget _buildUserCard(FriendElement item) {
     final friend = item.friend;
+    final friendId = friend?.id ?? '';
     final name = friend?.name ?? 'Unknown';
     final profileImage = friend?.profileImage?.trim();
     final isShared = item.sharingMyLocation ?? false;
+    final isPendingParentApproval =
+        ChildPendingApprovalHelper.isLocationPending(
+          friendId,
+          currentServerValue: isShared,
+        );
     final avatarColor = _getAvatarColor(name);
 
     return Container(
@@ -658,7 +678,11 @@ class _NetworkLocationPermissionsScreenState
                 ),
                 SizedBox(height: 2.h),
                 Text(
-                  isShared
+                  isPendingParentApproval
+                      ? (_isHindi
+                            ? 'माता-पिता की अनुमति लंबित है'
+                            : 'Waiting for parent approval')
+                      : isShared
                       ? (_isHindi
                             ? 'ट्रैक नेटवर्क पर स्थान साझा किया गया'
                             : 'Location shared on Track Network')
@@ -668,7 +692,9 @@ class _NetworkLocationPermissionsScreenState
                   style: TextStyle(
                     fontSize: 12.sp,
                     fontWeight: FontWeight.w500,
-                    color: isShared
+                    color: isPendingParentApproval
+                        ? const Color(0xFFE6A100)
+                        : isShared
                         ? const Color(0xFF2E7D32)
                         : const Color(0xFFC62828),
                   ),
@@ -678,53 +704,127 @@ class _NetworkLocationPermissionsScreenState
               ],
             ),
           ),
-          Transform.scale(
-            scale: 0.85,
-            child: Switch(
-              value: isShared,
-              activeTrackColor: const Color(0xFF0B4F4A),
-              inactiveThumbColor: Colors.white,
-              inactiveTrackColor: const Color(0xFFB0BEC5),
-              trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-              // Ignore taps while the previous request is still running.
-              onChanged: _updatingIds.contains(friend?.id)
-                  ? null
-                  : (bool value) async {
-                      final id = friend?.id;
-                      if (id == null) return;
-                      final previous = item.sharingMyLocation ?? false;
-                      setState(() {
-                        item.sharingMyLocation = value;
-                        _updatingIds.add(id);
-                      });
-                      ref
-                          .read(
-                            networkLocationPermissionsProvider(
-                              _searchQuery,
-                            ).notifier,
-                          )
-                          .updateFriendSharingLocally(id, value);
-                      try {
-                        await ref
-                            .read(authServiceProvider)
-                            .locationSharing(id: id, value: value);
-                      } catch (_) {
-                        // Server rejected it: put the switch back to the
-                        // state the server still has.
-                        if (mounted) {
-                          setState(() => item.sharingMyLocation = previous);
-                        }
-                        ref
-                            .read(
-                              networkLocationPermissionsProvider(
-                                _searchQuery,
-                              ).notifier,
-                            )
-                            .updateFriendSharingLocally(id, previous);
-                      } finally {
-                        if (mounted) setState(() => _updatingIds.remove(id));
-                      }
-                    },
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isPendingParentApproval
+                ? () {
+                    showSuccessSnackBar(
+                      _isHindi
+                          ? 'अनुमति अनुरोध पहले ही आपके माता-पिता को भेजा जा चुका है।'
+                          : 'Approval request already sent to your parent. Please wait.',
+                    );
+                  }
+                : null,
+            child: IgnorePointer(
+              ignoring: isPendingParentApproval,
+              child: Transform.scale(
+                scale: 0.85,
+                child: Switch(
+                  value: isShared,
+                  activeTrackColor: const Color(0xFF0B4F4A),
+                  inactiveThumbColor: Colors.white,
+                  inactiveTrackColor: const Color(0xFFB0BEC5),
+                  trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+                  // Ignore taps while the previous request is running or pending parent approval.
+                  onChanged:
+                      (_updatingIds.contains(friend?.id) ||
+                          isPendingParentApproval)
+                      ? null
+                      : (bool value) async {
+                          final id = friend?.id;
+                          if (id == null) return;
+                          final previous = item.sharingMyLocation ?? false;
+                          final isChildAccount =
+                              Hive.isBoxOpen('userdata') &&
+                              Hive.box('userdata')
+                                      .get('role')
+                                      ?.toString()
+                                      .trim()
+                                      .toLowerCase() ==
+                                  'child';
+                          setState(() {
+                            if (!isChildAccount) {
+                              item.sharingMyLocation = value;
+                            }
+                            _updatingIds.add(id);
+                          });
+                          if (!isChildAccount) {
+                            ref
+                                .read(
+                                  networkLocationPermissionsProvider(
+                                    _searchQuery,
+                                  ).notifier,
+                                )
+                                .updateFriendSharingLocally(id, value);
+                          }
+                          try {
+                            final res = await ref
+                                .read(authServiceProvider)
+                                .locationSharing(id: id, value: value);
+                            final isApprovalRequired =
+                                res is Map &&
+                                res['parentApprovalRequired'] == true;
+                            if (isApprovalRequired) {
+                              await ChildPendingApprovalHelper.markLocationPending(
+                                id,
+                                previous: previous,
+                                requested: value,
+                              );
+                              if (mounted) {
+                                setState(
+                                  () => item.sharingMyLocation = previous,
+                                );
+                              }
+                              ref
+                                  .read(
+                                    networkLocationPermissionsProvider(
+                                      _searchQuery,
+                                    ).notifier,
+                                  )
+                                  .updateFriendSharingLocally(id, previous);
+                              final serverMsg = res['message']
+                                  ?.toString()
+                                  .trim();
+                              showSuccessSnackBar(
+                                (serverMsg != null && serverMsg.isNotEmpty)
+                                    ? serverMsg
+                                    : (_isHindi
+                                          ? 'अनुमति अनुरोध आपके माता-पिता को भेज दिया गया है।'
+                                          : 'Approval request sent to your parent.'),
+                              );
+                            } else if (isChildAccount) {
+                              if (mounted) {
+                                setState(() => item.sharingMyLocation = value);
+                              }
+                              ref
+                                  .read(
+                                    networkLocationPermissionsProvider(
+                                      _searchQuery,
+                                    ).notifier,
+                                  )
+                                  .updateFriendSharingLocally(id, value);
+                            }
+                          } catch (_) {
+                            // Server rejected it: put the switch back to the
+                            // state the server still has.
+                            if (mounted) {
+                              setState(() => item.sharingMyLocation = previous);
+                            }
+                            ref
+                                .read(
+                                  networkLocationPermissionsProvider(
+                                    _searchQuery,
+                                  ).notifier,
+                                )
+                                .updateFriendSharingLocally(id, previous);
+                          } finally {
+                            if (mounted) {
+                              setState(() => _updatingIds.remove(id));
+                            }
+                          }
+                        },
+                ),
+              ),
             ),
           ),
         ],

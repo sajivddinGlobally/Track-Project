@@ -81,6 +81,9 @@ class User {
   String? permanentCountry;
   DateTime? createdAt;
   DateTime? updatedAt;
+  bool? requiresAdultReconsent;
+  bool? isOver18;
+  bool? adult;
   UserConsents? consents;
 
   User({
@@ -118,6 +121,9 @@ class User {
     this.permanentCountry,
     this.createdAt,
     this.updatedAt,
+    this.requiresAdultReconsent,
+    this.isOver18,
+    this.adult,
     this.consents,
   });
 
@@ -162,6 +168,11 @@ class User {
     updatedAt: json["updatedAt"] == null
         ? null
         : DateTime.tryParse(json["updatedAt"].toString()),
+    requiresAdultReconsent: json["requiresAdultReconsent"] is bool
+        ? json["requiresAdultReconsent"] as bool
+        : (json["requiresAdultReconsent"]?.toString() == "true"),
+    isOver18: json["isOver18"] is bool ? json["isOver18"] as bool : null,
+    adult: json["adult"] is bool ? json["adult"] as bool : null,
     consents: json["consents"] == null
         ? null
         : UserConsents.fromJson(json["consents"]),
@@ -202,6 +213,10 @@ class User {
     "parentPhone": parentPhone,
     "createdAt": createdAt?.toIso8601String(),
     "updatedAt": updatedAt?.toIso8601String(),
+    if (requiresAdultReconsent != null)
+      "requiresAdultReconsent": requiresAdultReconsent,
+    if (isOver18 != null) "isOver18": isOver18,
+    if (adult != null) "adult": adult,
   };
 }
 

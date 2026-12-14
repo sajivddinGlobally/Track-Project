@@ -11,7 +11,12 @@ import 'package:track_loved/core/Utils/showMessage.dart';
 
 class ForgotPasswordOtpVerifyScreen extends ConsumerStatefulWidget {
   final String email;
-  const ForgotPasswordOtpVerifyScreen({super.key, required this.email});
+  final String? role;
+  const ForgotPasswordOtpVerifyScreen({
+    super.key,
+    required this.email,
+    this.role,
+  });
 
   @override
   ConsumerState<ForgotPasswordOtpVerifyScreen> createState() =>
@@ -276,6 +281,7 @@ class ForgotPasswordOtpVerifyScreenState
                                   .forgetPasswordOtpData(
                                     email: widget.email,
                                     otp: otp,
+                                    role: widget.role,
                                   );
                               if (response.success == true) {
                                 showSuccessSnackBar(
@@ -285,8 +291,9 @@ class ForgotPasswordOtpVerifyScreenState
                                   Navigator.pushAndRemoveUntil(
                                     context,
                                     CupertinoPageRoute(
-                                      builder: (context) =>
-                                          ResetPasswordScreen(),
+                                      builder: (context) => ResetPasswordScreen(
+                                        role: widget.role,
+                                      ),
                                     ),
                                     (route) => false,
                                   );

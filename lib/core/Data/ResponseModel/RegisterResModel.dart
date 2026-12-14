@@ -10,6 +10,7 @@ String registerResModelToJson(RegisterResModel data) => json.encode(data.toJson(
 
 class RegisterResModel {
     bool? success;
+    bool? parentAccountRequired;
     String? role;
     bool? adult;
     bool? requiresParentConsent;
@@ -18,6 +19,7 @@ class RegisterResModel {
 
     RegisterResModel({
         this.success,
+        this.parentAccountRequired,
         this.role,
         this.adult,
         this.requiresParentConsent,
@@ -27,6 +29,9 @@ class RegisterResModel {
 
     factory RegisterResModel.fromJson(Map<String, dynamic> json) => RegisterResModel(
         success: json["success"],
+        parentAccountRequired: json["parentAccountRequired"] is bool
+            ? json["parentAccountRequired"] as bool
+            : null,
         role: json["role"],
         adult: json["adult"],
         requiresParentConsent: json["requiresParentConsent"],
@@ -36,6 +41,8 @@ class RegisterResModel {
 
     Map<String, dynamic> toJson() => {
         "success": success,
+        if (parentAccountRequired != null)
+          "parentAccountRequired": parentAccountRequired,
         "role": role,
         "adult": adult,
         "requiresParentConsent": requiresParentConsent,

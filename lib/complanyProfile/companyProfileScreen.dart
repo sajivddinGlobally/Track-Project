@@ -54,6 +54,12 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   final TextEditingController _companyNameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
+  final TextEditingController _authorizedPersonNameController =
+      TextEditingController();
+  final TextEditingController _authorizedMobileController =
+      TextEditingController();
+  final TextEditingController _aadhaarNumberController =
+      TextEditingController();
   final TextEditingController _gstController = TextEditingController();
   final TextEditingController _panController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
@@ -74,6 +80,14 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     'Limited Liability Partnership (LLP)',
     'Public Limited / Corporate',
     'NGO / Trust',
+  ];
+
+  String? _selectedDesignation;
+  static const List<({String value, String label})> _designations = [
+    (value: 'employee', label: 'Employer / Employee'),
+    (value: 'director', label: 'Director'),
+    (value: 'partner', label: 'Partner'),
+    (value: 'gst_signatory', label: 'gst_signatory'),
   ];
 
   String? _selectedState;
@@ -183,6 +197,31 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
       _phoneController.text =
           datum?.companyPhoneNumber ??
           (savedCompanyPhone != loginPhone ? savedCompanyPhone : '');
+      _authorizedPersonNameController.text =
+          datum?.authorizedPersonName ??
+          box.get('companyAuthorizedPersonName', defaultValue: '')?.toString() ??
+          '';
+      _authorizedMobileController.text =
+          datum?.authorizedMobile ??
+          box.get('companyAuthorizedMobile', defaultValue: '')?.toString() ??
+          '';
+      _aadhaarNumberController.text =
+          datum?.aadhaarNumber ??
+          box.get('companyAuthorizedAadhaar', defaultValue: '')?.toString() ??
+          '';
+      final savedDesignation =
+          (datum?.designation ??
+                  box.get('companyAuthorizedDesignation')?.toString() ??
+                  '')
+              .trim();
+      if (savedDesignation.isNotEmpty) {
+        final matchedDesignation = _designations.where(
+          (d) => d.value.toLowerCase() == savedDesignation.toLowerCase(),
+        );
+        if (matchedDesignation.isNotEmpty) {
+          _selectedDesignation = matchedDesignation.first.value;
+        }
+      }
 
       _gstController.text =
           datum?.gstNumber ?? box.get('companyGst', defaultValue: '');
@@ -222,6 +261,10 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
       _companyNameController.text = '';
       _emailController.text = '';
       _phoneController.text = '';
+      _authorizedPersonNameController.text = '';
+      _authorizedMobileController.text = '';
+      _aadhaarNumberController.text = '';
+      _selectedDesignation = null;
       _gstController.text = '';
       _panController.text = '';
       _addressController.text = '';
@@ -247,6 +290,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     _companyNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
+    _authorizedPersonNameController.dispose();
+    _authorizedMobileController.dispose();
+    _aadhaarNumberController.dispose();
     _gstController.dispose();
     _panController.dispose();
     _addressController.dispose();
@@ -694,6 +740,14 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
       return;
     }
 
+    if (_selectedDesignation == null || _selectedDesignation!.trim().isEmpty) {
+      showErrorSnackBar(
+        _isHindi ? 'कृपया पद (Designation) चुनें' : 'Please select designation',
+        context,
+      );
+      return;
+    }
+
     if (_formKey.currentState!.validate()) {
       setState(() {
         _isLoading = true;
@@ -714,6 +768,12 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
         companyType: _selectedCompanyType,
         companyEmail: _emailController.text.trim(),
         companyPhoneNumber: _phoneController.text.trim(),
+        authorisedPersonName: _authorizedPersonNameController.text.trim(),
+        authorisedPersonDesignation: _selectedDesignation,
+        authorisedPersonMobile: _authorizedMobileController.text.trim(),
+        aadhaarNumber: _selectedDesignation == 'employee'
+            ? _aadhaarNumberController.text.trim()
+            : null,
         gstNumber: _gstController.text.trim().toUpperCase(),
         companyPanNumber: _panController.text.trim().toUpperCase(),
         cinNumber: _cinController.text.trim().toUpperCase(),
@@ -1012,6 +1072,21 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     await box.put('companyName', _companyNameController.text.trim());
     await box.put('companyEmail', _emailController.text.trim());
     await box.put('companyPhone', _phoneController.text.trim());
+    await box.put(
+      'companyAuthorizedPersonName',
+      _authorizedPersonNameController.text.trim(),
+    );
+    await box.put('companyAuthorizedDesignation', _selectedDesignation ?? '');
+    await box.put(
+      'companyAuthorizedMobile',
+      _authorizedMobileController.text.trim(),
+    );
+    await box.put(
+      'companyAuthorizedAadhaar',
+      _selectedDesignation == 'employee'
+          ? _aadhaarNumberController.text.trim()
+          : '',
+    );
     await box.put('companyType', _selectedCompanyType);
     await box.put('companyGst', _gstController.text.trim().toUpperCase());
     await box.put('companyPan', _panController.text.trim().toUpperCase());
@@ -1362,7 +1437,148 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                             return null;
                           },
                         ),
-                        SizedBox(height: 10.h),
+                        SizedBox(height: 18.h),
+
+                        // Authorize Detail Subsection
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _sectionHeader(
+                            _isHindi
+                                ? 'अधिकृत व्यक्ति का विवरण'
+                                : 'Authorize Detail',
+                          ),
+                        ),
+                        SizedBox(height: 12.h),
+
+                        // Authorised Person Name
+                        _buildTextField(
+                          controller: _authorizedPersonNameController,
+                          label: _isHindi
+                              ? 'अधिकृत व्यक्ति का नाम *'
+                              : 'Authorised Person Name *',
+                          hint: 'e.g., Rahul Sharma',
+                          validatorMsg: _isHindi
+                              ? 'कृपया अधिकृत व्यक्ति का नाम दर्ज करें'
+                              : 'Please enter authorised person name',
+                          icon: Icons.person_outline,
+                        ),
+                        SizedBox(height: 14.h),
+
+                        // Designation Dropdown
+                        DropdownButtonFormField<String>(
+                          initialValue: _selectedDesignation,
+                          dropdownColor: const Color(0xFF072420),
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15.5.sp,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          iconEnabledColor: const Color(0xFFD4AF37),
+                          hint: Text(
+                            _isHindi ? 'पद चुनें *' : 'Select Designation *',
+                            style: TextStyle(
+                              color: Colors.white38,
+                              fontSize: 12.5.sp,
+                            ),
+                          ),
+                          validator: (val) {
+                            if (val == null || val.trim().isEmpty) {
+                              return _isHindi
+                                  ? 'कृपया पद चुनें'
+                                  : 'Please select designation';
+                            }
+                            return null;
+                          },
+                          decoration: _buildDropdownDecoration(
+                            label: _isHindi ? 'पद *' : 'Designation *',
+                            icon: Icons.badge_outlined,
+                          ),
+                          items: _designations.map((item) {
+                            return DropdownMenuItem<String>(
+                              value: item.value,
+                              child: Text(
+                                item.label,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14.5.sp,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedDesignation = val;
+                              if (val != 'employee') {
+                                _aadhaarNumberController.clear();
+                              }
+                            });
+                          },
+                        ),
+                        SizedBox(height: 14.h),
+
+                        // Mobile Number
+                        _buildTextField(
+                          controller: _authorizedMobileController,
+                          label: _isHindi
+                              ? 'मोबाइल नंबर *'
+                              : 'Mobile Number *',
+                          hint: 'e.g., 9876543210',
+                          validatorMsg: _isHindi
+                              ? 'कृपया मान्य 10 अंकों का मोबाइल नंबर दर्ज करें'
+                              : 'Enter valid 10-digit mobile number',
+                          icon: Icons.phone_android_outlined,
+                          keyboardType: TextInputType.phone,
+                          maxLength: 10,
+                          customValidator: (val) {
+                            if (val == null || val.trim().isEmpty) {
+                              return _isHindi
+                                  ? 'कृपया मोबाइल नंबर दर्ज करें'
+                                  : 'Please enter mobile number';
+                            }
+                            if (val.trim().length != 10 ||
+                                !RegExp(r'^[0-9]+$').hasMatch(val.trim())) {
+                              return _isHindi
+                                  ? 'कृपया 10 अंकों का मान्य मोबाइल नंबर दर्ज करें'
+                                  : 'Please enter a valid 10-digit mobile number';
+                            }
+                            return null;
+                          },
+                        ),
+
+                        // Aadhaar Verification field only when Designation == employee
+                        if (_selectedDesignation == 'employee') ...[
+                          SizedBox(height: 14.h),
+                          _buildTextField(
+                            controller: _aadhaarNumberController,
+                            label: _isHindi
+                                ? 'आधार सत्यापन नंबर *'
+                                : 'Aadhaar Verification Number *',
+                            hint: 'e.g., 123456789012',
+                            validatorMsg: _isHindi
+                                ? 'कृपया 12 अंकों का आधार नंबर दर्ज करें'
+                                : 'Please enter 12-digit Aadhaar number',
+                            icon: Icons.fingerprint_rounded,
+                            keyboardType: TextInputType.number,
+                            maxLength: 12,
+                            customValidator: (val) {
+                              if (_selectedDesignation != 'employee') {
+                                return null;
+                              }
+                              if (val == null || val.trim().isEmpty) {
+                                return _isHindi
+                                    ? 'कृपया आधार नंबर दर्ज करें'
+                                    : 'Please enter Aadhaar number for verification';
+                              }
+                              if (!RegExp(r'^\d{12}$').hasMatch(val.trim())) {
+                                return _isHindi
+                                    ? 'कृपया मान्य 12 अंकों का आधार नंबर दर्ज करें'
+                                    : 'Please enter a valid 12-digit Aadhaar number';
+                              }
+                              return null;
+                            },
+                          ),
+                        ],
+                        SizedBox(height: 18.h),
                         // Section 2: Legal & Tax Verification (KYC)
                         Align(
                           alignment: Alignment.centerLeft,
@@ -2336,6 +2552,44 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  InputDecoration _buildDropdownDecoration({
+    required String label,
+    required IconData icon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: TextStyle(color: Colors.white60, fontSize: 14.5.sp),
+      prefixIcon: Padding(
+        padding: EdgeInsets.only(left: 14.w, right: 8.w),
+        child: Icon(icon, color: Colors.white60, size: 22.sp),
+      ),
+      prefixIconConstraints: BoxConstraints(minWidth: 44.w, minHeight: 46.h),
+      filled: true,
+      fillColor: Colors.white.withValues(alpha: 0.05),
+      contentPadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 16.h),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14.r),
+        borderSide: const BorderSide(color: Colors.white24),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14.r),
+        borderSide: const BorderSide(color: Colors.white24),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14.r),
+        borderSide: const BorderSide(color: Color(0xFFC5A038), width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14.r),
+        borderSide: const BorderSide(color: Colors.redAccent),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14.r),
+        borderSide: BorderSide(color: Colors.redAccent, width: 1.5.w),
       ),
     );
   }

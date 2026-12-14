@@ -19,12 +19,16 @@ import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/LoginScreen/registerConsentScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/SettingScreen.dart';
+import 'package:track_loved/core/Data/ResponseModel/ChildApprovalsResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getDashboardModel.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
+import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 import '../core/Data/BodyModel/TriggerSosBodyModel.dart';
+import 'provider/childApprovalsProvider.dart';
 import 'provider/getDashbordProvider.dart';
+import 'provider/getNotificationListProvider.dart';
 
 class DynamicDashboardScreen extends ConsumerStatefulWidget {
   const DynamicDashboardScreen({super.key});
@@ -52,11 +56,19 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   Position? _lastSent;
   DateTime? _lastSentAt;
   io.Socket? _ageOutSocket;
+  io.Socket? _notificationSocket;
   bool _isExtendingPermissions = false;
   bool _isDismissingPermissions = false;
   bool _actionTakenInSession = false;
   String? _loadingActionFriendId;
   final Set<String> _locallyHandledFriendIds = {};
+  final Set<String> _loadingApprovalIds = {};
+  final Set<String> _locallyHandledApprovalIds = {};
+
+  bool get _isChildAccount =>
+      Hive.isBoxOpen('userdata') &&
+      Hive.box('userdata').get('role')?.toString().trim().toLowerCase() ==
+          'child';
 
   @override
   void initState() {
@@ -66,9 +78,13 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     _checkPermissions();
     _checkAgeOutGate();
     _initAgeOutSocket();
+    _initNotificationSocket();
     _startLocationUpdates();
     FcmNotificationService.dashboardRefreshNotifier.addListener(
       _onFcmDashboardRefresh,
+    );
+    FcmNotificationService.childApprovalRefreshNotifier.addListener(
+      _onChildApprovalRefresh,
     );
   }
 
@@ -80,18 +96,31 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
       _actionTakenInSession = false;
       _locallyHandledFriendIds.clear();
       ref.invalidate(getDashbordProvider);
+      ref.invalidate(childApprovalsProvider);
+    }
+  }
+
+  void _onChildApprovalRefresh() {
+    if (mounted) {
+      log('[Dashboard] Refreshing child approvals & dashboard');
+      _locallyHandledApprovalIds.clear();
+      ref.invalidate(childApprovalsProvider);
+      ref.invalidate(getDashbordProvider);
     }
   }
 
   void _checkAgeOutGate() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
-      final role = box?.get('role')?.toString().toLowerCase();
+      final box = Hive.isBoxOpen('userdata')
+          ? Hive.box('userdata')
+          : await SecureHiveHelper.openUserDataBox();
+      final role = box.get('role')?.toString().toLowerCase();
       final requiresAdult =
-          box?.get('requiresAdultReconsent') == true ||
+          box.get('requiresAdultReconsent') == true ||
           role == 'adult_pending_consent';
       if (requiresAdult) {
+        if (!mounted) return;
         Navigator.pushAndRemoveUntil(
           context,
           MaterialPageRoute(
@@ -99,6 +128,35 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
           ),
           (route) => false,
         );
+        return;
+      }
+
+      // Verify transition via GET /api/v1/auth/get_my_profile for non-company accounts
+      if (role != 'company' && role != 'user' && role != 'adult') {
+        try {
+          final profileRes = await ref
+              .read(authServiceProvider)
+              .getMyProfileData();
+          final pUser = profileRes.data?.user;
+          if (pUser?.requiresAdultReconsent == true ||
+              pUser?.role?.toLowerCase() == 'adult_pending_consent') {
+            await box.put('requiresAdultReconsent', true);
+            await box.put('role', 'adult_pending_consent');
+            await box.put('consent_location_sharing', false);
+            await _locationSub?.cancel();
+            _locationSub = null;
+            if (!mounted) return;
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const AdultOnboardingScreen(),
+              ),
+              (route) => false,
+            );
+          }
+        } catch (e) {
+          log('[Dashboard] Profile age-out check skipped: $e');
+        }
       }
     });
   }
@@ -107,31 +165,39 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     try {
       final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
       final role = box?.get('role')?.toString().toLowerCase();
-      if (role == 'user' || role == 'adult') return;
+      if (role == 'user' || role == 'adult' || role == 'company') return;
 
+      final token = box?.get('token')?.toString() ?? '';
       final userId =
           box?.get('id')?.toString() ?? box?.get('userId')?.toString();
       final phone = box?.get('phone')?.toString();
 
       final socket = io.io(
-        'https://loveable-backend-5qi0.onrender.com',
-        // 'https://api.tracklovedones.com',
-        io.OptionBuilder()
-            .setTransports(['websocket'])
-            .enableAutoConnect()
-            .build(),
+        'https://api.tracklovedones.com',
+        <String, dynamic>{
+          'transports': ['websocket'],
+          'autoConnect': true,
+          if (token.isNotEmpty) 'auth': {'token': token},
+        },
       );
       _ageOutSocket = socket;
 
       void handleAgeOut(dynamic data) async {
         log('[AgeOutSocket] Age-out event triggered received: $data');
+        await _locationSub?.cancel();
+        _locationSub = null;
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+
         final uBox = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
-            : await Hive.openBox('userdata');
+            : await SecureHiveHelper.openUserDataBox();
         await uBox.put('requiresAdultReconsent', true);
         await uBox.put('role', 'adult_pending_consent');
+        await uBox.put('consent_location_sharing', false);
 
         if (mounted) {
+          ref.invalidate(getDashbordProvider);
           Navigator.pushAndRemoveUntil(
             context,
             MaterialPageRoute(
@@ -154,9 +220,50 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     }
   }
 
+  void _initNotificationSocket() {
+    try {
+      final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
+      final token = box?.get('token')?.toString() ?? '';
+      if (token.isEmpty) return;
+
+      final socket = io.io(
+        'https://api.tracklovedones.com',
+        <String, dynamic>{
+          'transports': ['websocket'],
+          'autoConnect': false,
+          'forceNew': true,
+          'auth': {'token': token},
+        },
+      );
+      _notificationSocket = socket;
+
+      socket.on('new_message_notification', (dynamic data) {
+        log('[NotificationSocket] new_message_notification received: $data');
+        FcmNotificationService.notifyNotificationsRefresh();
+      });
+
+      void handleChildApprovalEvent(dynamic data) {
+        log('[NotificationSocket] child_approval_required received: $data');
+        _onChildApprovalRefresh();
+        FcmNotificationService.notifyChildApprovalRefresh();
+        FcmNotificationService.notifyNotificationsRefresh();
+      }
+
+      socket.on('child_approval_required', handleChildApprovalEvent);
+      final userId = box?.get('id')?.toString();
+      if (userId != null && userId.isNotEmpty) {
+        socket.on('child_approval_required_$userId', handleChildApprovalEvent);
+      }
+
+      socket.connect();
+    } catch (e) {
+      log('[NotificationSocket] Init error: $e');
+    }
+  }
+
   Future<void> _ensureHiveOpen() async {
     if (!Hive.isBoxOpen('userdata')) {
-      await Hive.openBox('userdata');
+      await SecureHiveHelper.openUserDataBox();
       if (mounted) setState(() {});
     }
     try {
@@ -322,7 +429,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   Future<void> _markSosActive(String? sosId) async {
     final box = Hive.isBoxOpen('userdata')
         ? Hive.box('userdata')
-        : await Hive.openBox('userdata');
+        : await SecureHiveHelper.openUserDataBox();
     await box.put(_kActiveSosStartedAt, DateTime.now().toIso8601String());
     if (sosId != null && sosId.isNotEmpty) {
       await box.put(_kActiveSosId, sosId);
@@ -409,9 +516,15 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     FcmNotificationService.dashboardRefreshNotifier.removeListener(
       _onFcmDashboardRefresh,
     );
+    FcmNotificationService.childApprovalRefreshNotifier.removeListener(
+      _onChildApprovalRefresh,
+    );
     _ageOutSocket?.disconnect();
     _ageOutSocket?.dispose();
     _ageOutSocket = null;
+    _notificationSocket?.disconnect();
+    _notificationSocket?.dispose();
+    _notificationSocket = null;
     _locationSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -427,6 +540,12 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   }
 
   Future<void> _checkPermissions() async {
+    final box = Hive.isBoxOpen('userdata')
+        ? Hive.box('userdata')
+        : await SecureHiveHelper.openUserDataBox();
+    final role = box.get('role')?.toString().trim().toLowerCase();
+    if (role == 'company') return;
+
     final locationGranted = await Permission.location.isGranted;
     final contactsGranted = await Permission.contacts.isGranted;
     if (!locationGranted || !contactsGranted) {
@@ -459,6 +578,10 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     void Function(void Function())? updateSheetState,
     VoidCallback? onSuccess,
   }) async {
+    if (_isChildAccount) {
+      _handleManageManually(dialogContext: dialogContext);
+      return;
+    }
     if (_isExtendingPermissions || _isDismissingPermissions) return;
     try {
       FlutterRingtonePlayer().stop();
@@ -567,6 +690,342 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
         ref.invalidate(getDashbordProvider);
       }
     }
+  }
+
+  Future<void> _handleChildApprovalDecision(
+    ChildApprovalItem item,
+    String decision, {
+    void Function(void Function())? updateSheetState,
+    VoidCallback? onRemoved,
+  }) async {
+    final approvalId = item.id?.trim() ?? '';
+    if (approvalId.isEmpty || _loadingApprovalIds.contains(approvalId)) return;
+
+    setState(() {
+      _loadingApprovalIds.add(approvalId);
+    });
+    updateSheetState?.call(() {});
+
+    try {
+      final service = ref.read(authServiceProvider);
+      final res = await service.decideChildApprovalData(
+        approvalId: approvalId,
+        decision: decision,
+      );
+
+      if (res.success == true) {
+        if (mounted) {
+          setState(() {
+            _locallyHandledApprovalIds.add(approvalId);
+          });
+        }
+        onRemoved?.call();
+        ref.invalidate(childApprovalsProvider);
+        ref.invalidate(getDashbordProvider);
+        showSuccessSnackBar(
+          (res.message != null && res.message!.trim().isNotEmpty)
+              ? res.message!
+              : (decision == 'approve'
+                    ? (_isHindi ? 'अनुरोध स्वीकृत किया गया।' : 'Request approved.')
+                    : (_isHindi ? 'अनुरोध अस्वीकार किया गया।' : 'Request rejected.')),
+        );
+      } else if (res.message != null && res.message!.trim().isNotEmpty) {
+        showErrorSnackBar(res.message!);
+      }
+    } catch (e) {
+      log('[ChildApprovals] Error updating decision ($decision): $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loadingApprovalIds.remove(approvalId);
+        });
+      }
+      updateSheetState?.call(() {});
+    }
+  }
+
+  Widget _buildChildApprovalRow(
+    ChildApprovalItem item, {
+    void Function(void Function())? updateSheetState,
+    VoidCallback? onRemoved,
+  }) {
+    final approvalId = item.id ?? '';
+    final isLoading = _loadingApprovalIds.contains(approvalId);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFFFE0B2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            item.describeAction(isHindi: _isHindi),
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF1E293B),
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (isLoading)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF0B4F4A),
+                  ),
+                )
+              else ...[
+                InkWell(
+                  onTap: () => _handleChildApprovalDecision(
+                    item,
+                    'reject',
+                    updateSheetState: updateSheetState,
+                    onRemoved: onRemoved,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEBEE),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: const Color(0xFFD32F2F),
+                        width: 0.9,
+                      ),
+                    ),
+                    child: Text(
+                      _isHindi ? 'अस्वीकार' : 'Reject',
+                      style: const TextStyle(
+                        color: Color(0xFFD32F2F),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () => _handleChildApprovalDecision(
+                    item,
+                    'approve',
+                    updateSheetState: updateSheetState,
+                    onRemoved: onRemoved,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B4F4A),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _isHindi ? 'स्वीकृत' : 'Approve',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChildApprovalsBanner(List<ChildApprovalItem> approvals) {
+    if (approvals.isEmpty) return const SizedBox.shrink();
+    final visible = approvals.take(2).toList();
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFFB74D), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.orange.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFE0B2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.family_restroom_rounded,
+                  color: Color(0xFFE65100),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _isHindi
+                      ? 'बच्चे की अनुमति अनुरोध (${approvals.length})'
+                      : 'Child Approval Requests (${approvals.length})',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0B4F4A),
+                  ),
+                ),
+              ),
+              if (approvals.length > 2)
+                InkWell(
+                  onTap: () => _showChildApprovalsBottomSheet(approvals),
+                  child: Text(
+                    _isHindi ? 'सभी देखें' : 'View All',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0B4F4A),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...visible.map((item) => _buildChildApprovalRow(item)),
+        ],
+      ),
+    );
+  }
+
+  void _showChildApprovalsBottomSheet(List<ChildApprovalItem> initialApprovals) {
+    final sheetItems = List<ChildApprovalItem>.from(initialApprovals);
+    if (sheetItems.isEmpty) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Container(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.8,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFE0B2),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.family_restroom_rounded,
+                            color: Color(0xFFE65100),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _isHindi
+                                ? 'बच्चे की लंबित अनुमतियाँ (${sheetItems.length})'
+                                : 'Pending Child Approvals (${sheetItems.length})',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0B4F4A),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: () => Navigator.pop(sheetContext),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: sheetItems
+                              .map(
+                                (item) => _buildChildApprovalRow(
+                                  item,
+                                  updateSheetState: setSheetState,
+                                  onRemoved: () {
+                                    setSheetState(() {
+                                      sheetItems.removeWhere(
+                                        (x) => x.id == item.id,
+                                      );
+                                    });
+                                    if (sheetItems.isEmpty &&
+                                        sheetContext.mounted) {
+                                      Navigator.pop(sheetContext);
+                                    }
+                                  },
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Widget _buildLocationPermissionExpiryBanner({
@@ -816,7 +1275,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                               ],
                             ),
                           ),
-                          if (friendId != null) ...[
+                          if (friendId != null && !_isChildAccount) ...[
                             const SizedBox(width: 6),
                             if (isItemLoading)
                               const SizedBox(
@@ -916,7 +1375,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
             ),
           ),
           const SizedBox(height: 12),
-          if (count > 1) ...[
+          if (count > 1 && !_isChildAccount) ...[
             Row(
               children: [
                 Expanded(
@@ -1249,7 +1708,8 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                                             ),
                                           ),
                                         ),
-                                        if (friendId != null) ...[
+                                        if (friendId != null &&
+                                            !_isChildAccount) ...[
                                           const SizedBox(width: 8),
                                           if (isItemLoading)
                                             const SizedBox(
@@ -1418,7 +1878,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                     ),
 
                     const SizedBox(height: 16),
-                    if (count > 1) ...[
+                    if (count > 1 && !_isChildAccount) ...[
                       Row(
                         children: [
                           Expanded(
@@ -1745,6 +2205,20 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     var box = Hive.box("userdata");
     var role = box.get("role");
     final getdashBordData = ref.watch(getDashbordProvider);
+    final childApprovalsAsync = !_isChildAccount
+        ? ref.watch(childApprovalsProvider)
+        : null;
+    final rawApprovals =
+        childApprovalsAsync?.asData?.value.data ?? const <ChildApprovalItem>[];
+    final pendingChildApprovals = rawApprovals
+        .where(
+          (a) => a.id == null || !_locallyHandledApprovalIds.contains(a.id!),
+        )
+        .toList();
+    final notificationModel = ref.watch(getNotificationProvider).asData?.value;
+    final unreadNotificationCount =
+        notificationModel?.unreadCount ??
+        (notificationModel?.data?.where((e) => e.isRead != true).length ?? 0);
     return Scaffold(
       backgroundColor: Colors.white,
       key: _scaffoldKey,
@@ -1777,10 +2251,46 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                 ),
               );
             },
-            child: Icon(
-              Icons.notifications_none,
-              color: Colors.white,
-              size: 20,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(
+                  Icons.notifications_none,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                if (unreadNotificationCount > 0)
+                  Positioned(
+                    right: -6,
+                    top: -6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.red,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 15,
+                        minHeight: 15,
+                      ),
+                      child: Center(
+                        child: Text(
+                          unreadNotificationCount > 99
+                              ? '99+'
+                              : '$unreadNotificationCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 15),
@@ -1895,6 +2405,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
             await box?.delete('location_permission_alert_dismissed_until');
           } catch (_) {}
           ref.invalidate(getDashbordProvider);
+          ref.invalidate(childApprovalsProvider);
           await ref.read(getDashbordProvider.future);
         },
         child: SingleChildScrollView(
@@ -1997,19 +2508,22 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                   final performance = dashboardModel.data?.performanceInsights;
                   final byDayList = performance?.byDay ?? [];
 
+                  final childApprovalCount = pendingChildApprovals.length;
                   final connectionCount =
                       alertsAndTasks?.connectionRequests ?? 0;
                   final systemCount = alertsAndTasks?.systemAlerts ?? 0;
                   final calculatedTotal = connectionCount + systemCount;
                   final rawTotal = alertsAndTasks?.total ?? 0;
-                  final totalAlerts = rawTotal > calculatedTotal
-                      ? rawTotal
-                      : calculatedTotal;
+                  final totalAlerts =
+                      (rawTotal > calculatedTotal ? rawTotal : calculatedTotal) +
+                      childApprovalCount;
 
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 15),
                     child: Column(
                       children: [
+                        if (pendingChildApprovals.isNotEmpty)
+                          _buildChildApprovalsBanner(pendingChildApprovals),
                         if (shouldShowAlert)
                           _buildLocationPermissionExpiryBanner(
                             items: systemAlertItems,
@@ -2178,6 +2692,77 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
                                           ),
                                         ),
                                       ),
+                                      if (childApprovalCount > 0) ...[
+                                        const SizedBox(height: 5),
+                                        InkWell(
+                                          onTap: () =>
+                                              _showChildApprovalsBottomSheet(
+                                                pendingChildApprovals,
+                                              ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(6),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFFF3E0),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: const Color(0xFFFFB74D),
+                                                width: 1,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.family_restroom_rounded,
+                                                  size: 17,
+                                                  color: Color(0xFFE65100),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      const Text(
+                                                        'Child',
+                                                        style: TextStyle(
+                                                          fontSize: 10,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        'Approvals ($childApprovalCount)',
+                                                        style: const TextStyle(
+                                                          fontSize: 10,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                Container(
+                                                  width: 7,
+                                                  height: 7,
+                                                  margin: const EdgeInsets.only(
+                                                    right: 2,
+                                                  ),
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                        color: Color(
+                                                          0xFFE65100,
+                                                        ),
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),

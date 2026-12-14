@@ -10,16 +10,20 @@ String forgetPasswordBodyModelToJson(ForgetPasswordBodyModel data) => json.encod
 
 class ForgetPasswordBodyModel {
     String? email;
+    String? role;
 
     ForgetPasswordBodyModel({
         this.email,
+        this.role,
     });
 
     factory ForgetPasswordBodyModel.fromJson(Map<String, dynamic> json) => ForgetPasswordBodyModel(
         email: json["email"],
+        role: json["role"],
     );
 
     Map<String, dynamic> toJson() => {
         "email": email,
+        if (role != null && role!.isNotEmpty) "role": role,
     };
 }
