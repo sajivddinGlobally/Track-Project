@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
+
+import 'package:dio/dio.dart';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -79,6 +82,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   String? _selectedCurrentState;
   String? _selectedPermanentState;
+
+  Timer? _currentAddressDebounce;
+  Timer? _permanentAddressDebounce;
+  bool _isCurrentAddressValid = false;
+  bool _isPermanentAddressValid = false;
+  bool _isValidatingCurrentAddress = false;
+  bool _isValidatingPermanentAddress = false;
+  String? _currentAddressApiError;
+  String? _permanentAddressApiError;
 
   static const List<String> _indianStates = [
     'Andhra Pradesh',
@@ -174,17 +186,202 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     _cityController.addListener(() {
       _syncPermanentAddressWithCurrent();
       _validateForm();
+      _scheduleAddressValidation(isCurrent: true);
     });
     _pincodeController.addListener(() {
       _syncPermanentAddressWithCurrent();
       _validateForm();
+      _scheduleAddressValidation(isCurrent: true);
     });
     _countryController.addListener(() {
       _syncPermanentAddressWithCurrent();
       _validateForm();
     });
-    _permanentCityController.addListener(_validateForm);
-    _permanentPincodeController.addListener(_validateForm);
+    _permanentCityController.addListener(() {
+      _validateForm();
+      if (!_sameAsCurrentAddress) {
+        _scheduleAddressValidation(isCurrent: false);
+      }
+    });
+    _permanentPincodeController.addListener(() {
+      _validateForm();
+      if (!_sameAsCurrentAddress) {
+        _scheduleAddressValidation(isCurrent: false);
+      }
+    });
+  }
+
+  String? _fieldSpecificAddressError(String? error, String field) {
+    if (error == null || error.trim().isEmpty) return null;
+    final lower = error.toLowerCase();
+    final mentionsPin = lower.contains('pincode') || lower.contains('pin code') || lower.contains('pin');
+    final mentionsCity = lower.contains('city') || lower.contains('district');
+    final mentionsState = lower.contains('state');
+
+    if (mentionsPin || mentionsCity || mentionsState) {
+      if (field == 'pincode' && mentionsPin) return error;
+      if (field == 'city' && mentionsCity) return error;
+      if (field == 'state' && mentionsState) return error;
+      return null;
+    }
+    return field == 'pincode' ? error : null;
+  }
+
+  void _scheduleAddressValidation({required bool isCurrent}) {
+    final timer = isCurrent
+        ? _currentAddressDebounce
+        : _permanentAddressDebounce;
+    timer?.cancel();
+
+    final city =
+        (isCurrent ? _cityController : _permanentCityController).text.trim();
+    final state =
+        (isCurrent ? _selectedCurrentState : _selectedPermanentState)?.trim() ??
+        '';
+    final pincode =
+        (isCurrent ? _pincodeController : _permanentPincodeController).text
+            .trim();
+
+    final isPinComplete = RegExp(r'^[1-9][0-9]{5}$').hasMatch(pincode);
+    if (city.isEmpty || state.isEmpty || !isPinComplete) {
+      if (mounted) {
+        setState(() {
+          if (isCurrent) {
+            _isCurrentAddressValid = false;
+            _isValidatingCurrentAddress = false;
+            _currentAddressApiError = null;
+          } else {
+            _isPermanentAddressValid = false;
+            _isValidatingPermanentAddress = false;
+            _permanentAddressApiError = null;
+          }
+        });
+      }
+      return;
+    }
+
+    final newTimer = Timer(const Duration(milliseconds: 450), () {
+      _runAddressValidation(
+        isCurrent: isCurrent,
+        city: city,
+        state: state,
+        pincode: pincode,
+      );
+    });
+
+    if (isCurrent) {
+      _currentAddressDebounce = newTimer;
+    } else {
+      _permanentAddressDebounce = newTimer;
+    }
+  }
+
+  Future<void> _runAddressValidation({
+    required bool isCurrent,
+    required String city,
+    required String state,
+    required String pincode,
+  }) async {
+    if (!mounted) return;
+    setState(() {
+      if (isCurrent) {
+        _isValidatingCurrentAddress = true;
+        _currentAddressApiError = null;
+      } else {
+        _isValidatingPermanentAddress = true;
+        _permanentAddressApiError = null;
+      }
+    });
+
+    try {
+      final res = await ref
+          .read(authServiceProvider)
+          .validateAddressData(city: city, state: state, pincode: pincode);
+      if (!mounted) return;
+
+      final latestCity =
+          (isCurrent ? _cityController : _permanentCityController).text
+              .trim();
+      final latestState =
+          (isCurrent ? _selectedCurrentState : _selectedPermanentState)
+              ?.trim() ??
+          '';
+      final latestPin =
+          (isCurrent ? _pincodeController : _permanentPincodeController).text
+              .trim();
+      if (latestCity != city ||
+          latestState != state ||
+          latestPin != pincode) {
+        return;
+      }
+
+      final valid = res.success == true && res.data?.validAddress == true;
+      setState(() {
+        if (isCurrent) {
+          _isValidatingCurrentAddress = false;
+          _isCurrentAddressValid = valid;
+          _currentAddressApiError = valid
+              ? null
+              : (res.message?.trim().isNotEmpty == true
+                    ? res.message!.trim()
+                    : (_isHindi
+                          ? 'अमान्य शहर, राज्य या पिन कोड'
+                          : 'Invalid city, state or pincode'));
+        } else {
+          _isValidatingPermanentAddress = false;
+          _isPermanentAddressValid = valid;
+          _permanentAddressApiError = valid
+              ? null
+              : (res.message?.trim().isNotEmpty == true
+                    ? res.message!.trim()
+                    : (_isHindi
+                          ? 'अमान्य स्थाई शहर, राज्य या पिन कोड'
+                          : 'Invalid permanent city, state or pincode'));
+        }
+      });
+    } on DioException catch (e) {
+      if (!mounted) return;
+      final data = e.response?.data;
+      final serverMsg = (data is Map ? data['message']?.toString() : null)
+          ?.trim();
+      setState(() {
+        if (isCurrent) {
+          _isValidatingCurrentAddress = false;
+          _isCurrentAddressValid = false;
+          _currentAddressApiError = (serverMsg != null && serverMsg.isNotEmpty)
+              ? serverMsg
+              : (_isHindi
+                    ? 'अमान्य शहर, राज्य या पिन कोड'
+                    : 'Invalid city, state or pincode');
+        } else {
+          _isValidatingPermanentAddress = false;
+          _isPermanentAddressValid = false;
+          _permanentAddressApiError =
+              (serverMsg != null && serverMsg.isNotEmpty)
+              ? serverMsg
+              : (_isHindi
+                    ? 'अमान्य स्थाई शहर, राज्य या पिन कोड'
+                    : 'Invalid permanent city, state or pincode');
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        if (isCurrent) {
+          _isValidatingCurrentAddress = false;
+          _isCurrentAddressValid = false;
+          _currentAddressApiError = _isHindi
+              ? 'पता सत्यापित नहीं हो सका'
+              : 'Could not validate address';
+        } else {
+          _isValidatingPermanentAddress = false;
+          _isPermanentAddressValid = false;
+          _permanentAddressApiError = _isHindi
+              ? 'स्थाई पता सत्यापित नहीं हो सका'
+              : 'Could not validate permanent address';
+        }
+      });
+    }
   }
 
   void _validateForm() {
@@ -355,11 +552,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (mounted) {
       setState(() {});
       _validateForm();
+      _scheduleAddressValidation(isCurrent: true);
+      if (!_sameAsCurrentAddress) {
+        _scheduleAddressValidation(isCurrent: false);
+      }
     }
   }
 
   @override
   void dispose() {
+    _currentAddressDebounce?.cancel();
+    _permanentAddressDebounce?.cancel();
     _schoolFocusNode.dispose();
     _locationFocusNode.dispose();
     _yearFocusNode.dispose();
@@ -1609,6 +1812,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _buildStateDropdown(
             title: _isHindi ? 'वर्तमान राज्य *' : 'Current State *',
             selectedState: _selectedCurrentState,
+            apiErrorText: _fieldSpecificAddressError(
+              _currentAddressApiError,
+              'state',
+            ),
             onChanged: (val) {
               setState(() {
                 _selectedCurrentState = val;
@@ -1617,6 +1824,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 }
               });
               _validateForm();
+              _scheduleAddressValidation(isCurrent: true);
             },
             validator: (val) {
               if (val == null || val.isEmpty) {
@@ -1632,6 +1840,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             title: _isHindi ? 'वर्तमान शहर *' : 'Current City *',
             controller: _cityController,
             focusNode: _cityFocusNode,
+            apiErrorText: _fieldSpecificAddressError(
+              _currentAddressApiError,
+              'city',
+            ),
             onChanged: (val) {
               if (_sameAsCurrentAddress) {
                 setState(() {
@@ -1656,6 +1868,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             focusNode: _pincodeFocusNode,
             keyboardType: TextInputType.number,
             maxLength: 6,
+            apiErrorText: _fieldSpecificAddressError(
+              _currentAddressApiError,
+              'pincode',
+            ),
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
@@ -1808,11 +2024,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             title: _isHindi ? 'स्थाई राज्य *' : 'Permanent State *',
             selectedState: _selectedPermanentState,
             readOnly: _sameAsCurrentAddress,
+            apiErrorText: _fieldSpecificAddressError(
+              _sameAsCurrentAddress
+                  ? _currentAddressApiError
+                  : _permanentAddressApiError,
+              'state',
+            ),
             onChanged: (val) {
               setState(() {
                 _selectedPermanentState = val;
               });
               _validateForm();
+              if (!_sameAsCurrentAddress) {
+                _scheduleAddressValidation(isCurrent: false);
+              }
             },
             validator: (val) {
               if (val == null || val.isEmpty) {
@@ -1831,6 +2056,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             controller: _permanentCityController,
             focusNode: _permanentCityFocusNode,
             readOnly: _sameAsCurrentAddress,
+            apiErrorText: _fieldSpecificAddressError(
+              _sameAsCurrentAddress
+                  ? _currentAddressApiError
+                  : _permanentAddressApiError,
+              'city',
+            ),
             onChanged: (val) => _validateForm(),
             validator: (val) {
               if (val == null || val.trim().isEmpty) {
@@ -1851,6 +2082,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             keyboardType: TextInputType.number,
             maxLength: 6,
             readOnly: _sameAsCurrentAddress,
+            apiErrorText: _fieldSpecificAddressError(
+              _sameAsCurrentAddress
+                  ? _currentAddressApiError
+                  : _permanentAddressApiError,
+              'pincode',
+            ),
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
@@ -2093,12 +2330,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required ValueChanged<String?> onChanged,
     required FormFieldValidator<String?> validator,
     bool readOnly = false,
+    String? apiErrorText,
   }) {
     return FormField<String>(
       initialValue: selectedState,
       validator: validator,
       builder: (formFieldState) {
-        final hasError = formFieldState.hasError;
+        final hasError = formFieldState.hasError || apiErrorText != null;
         return InkWell(
           onTap: readOnly
               ? null
@@ -2166,7 +2404,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     if (hasError) ...[
                       SizedBox(height: 4.h),
                       Text(
-                        formFieldState.errorText ?? '',
+                        apiErrorText ?? formFieldState.errorText ?? '',
                         style: TextStyle(
                           color: Colors.redAccent,
                           fontSize: 12.sp,
@@ -2217,6 +2455,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     List<TextInputFormatter>? inputFormatters,
     ValueChanged<String>? onChanged,
     FormFieldValidator<String>? validator,
+    String? apiErrorText,
   }) {
     return InkWell(
       onTap: readOnly
@@ -2275,7 +2514,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       fontSize: 15.sp,
                     ),
                     contentPadding: EdgeInsets.zero,
-                    border: InputBorder.none,
+                    border: apiErrorText != null
+                        ? const UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.redAccent),
+                          )
+                        : InputBorder.none,
+                    enabledBorder: apiErrorText != null
+                        ? const UnderlineInputBorder(
+                            borderSide: BorderSide(color: Colors.redAccent),
+                          )
+                        : InputBorder.none,
+                    focusedBorder: apiErrorText != null
+                        ? const UnderlineInputBorder(
+                            borderSide: BorderSide(
+                              color: Colors.redAccent,
+                              width: 1.5,
+                            ),
+                          )
+                        : InputBorder.none,
+                    errorText: apiErrorText,
                     errorStyle: TextStyle(
                       color: Colors.redAccent,
                       fontSize: 12.sp,
@@ -2482,13 +2739,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Widget _buildSaveButtonAndLogout() {
+    final bool canSubmitAddress =
+        _isCurrentAddressValid &&
+        (_sameAsCurrentAddress || _isPermanentAddressValid) &&
+        !_isValidatingCurrentAddress &&
+        !_isValidatingPermanentAddress;
     return Column(
       children: [
         SizedBox(
           width: double.infinity,
           height: 50,
           child: ElevatedButton(
-            onPressed: _isSaving ? null : _handleSaveProfile,
+            onPressed: (_isSaving || !canSubmitAddress)
+                ? null
+                : _handleSaveProfile,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFD4AF37),
               disabledBackgroundColor: Colors.white12,

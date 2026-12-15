@@ -271,12 +271,13 @@ class FcmNotificationService {
         await ChildPendingApprovalHelper.clearFromNotificationData(data);
         notifyChildApprovalRefresh();
         notifyDashboardRefresh();
-        notifyNotificationsRefresh();
       } else if (type == 'child_action_approval') {
         notifyChildApprovalRefresh();
         notifyDashboardRefresh();
-        notifyNotificationsRefresh();
       }
+
+      // Always refresh notification badge/list when any foreground notification arrives
+      notifyNotificationsRefresh();
 
       // If user took action in last 24 hours, completely suppress location reminder notification
       if (isLocationReminder) {

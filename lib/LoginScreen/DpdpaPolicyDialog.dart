@@ -49,6 +49,7 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
   late bool _consentMarketplace;
   late bool _consentContacts;
   late bool _parentalDeclaration;
+  bool _isPolicyExpanded = false;
 
   @override
   void initState() {
@@ -265,14 +266,62 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
                 ),
               ),
 
-              // Policy Content Scroll View
-              Expanded(
-                child: Container(
+              // Policy Content Box (Compact preview by default, full scrollable on View More)
+              if (_isPolicyExpanded)
+                Expanded(
+                  child: Container(
+                    margin: EdgeInsets.symmetric(
+                      horizontal: 16.w,
+                      vertical: 10.h,
+                    ),
+                    padding: EdgeInsets.fromLTRB(12.r, 12.r, 12.r, 8.r),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(10.r),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: RawScrollbar(
+                            thumbColor: const Color(
+                              0xFFD4AF37,
+                            ).withValues(alpha: 0.6),
+                            radius: Radius.circular(6.r),
+                            thickness: 4.w,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              physics: const BouncingScrollPhysics(),
+                              padding: EdgeInsets.only(right: 8.w),
+                              child: Text(
+                                langData.policyContent,
+                                style: TextStyle(
+                                  fontSize: 12.sp,
+                                  height: 1.5,
+                                  color: Colors.white.withValues(alpha: 0.88),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: 6.h),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: _buildViewMoreButton(),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Container(
                   margin: EdgeInsets.symmetric(
                     horizontal: 16.w,
-                    vertical: 10.h,
+                    vertical: 6.h,
                   ),
-                  padding: EdgeInsets.all(12.r),
+                  padding: EdgeInsets.fromLTRB(10.r, 8.r, 10.r, 6.r),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.28),
                     borderRadius: BorderRadius.circular(10.r),
@@ -280,33 +329,39 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
                       color: Colors.white.withValues(alpha: 0.08),
                     ),
                   ),
-                  child: RawScrollbar(
-                    thumbColor: const Color(0xFFD4AF37).withValues(alpha: 0.6),
-                    radius: Radius.circular(6.r),
-                    thickness: 4.w,
-                    thumbVisibility: true,
-                    child: SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: EdgeInsets.only(right: 8.w),
-                      child: Text(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
                         langData.policyContent,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 12.sp,
-                          height: 1.5,
+                          fontSize: 11.5.sp,
+                          height: 1.38,
                           color: Colors.white.withValues(alpha: 0.88),
                         ),
                       ),
-                    ),
+                      SizedBox(height: 4.h),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _buildViewMoreButton(),
+                      ),
+                    ],
                   ),
                 ),
-              ),
 
               // Consent Checkboxes
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 14.w),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+              Flexible(
+                flex: 1,
+                fit: FlexFit.loose,
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: EdgeInsets.symmetric(horizontal: 14.w),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                     // Mandatory Consent
                     Container(
                       margin: EdgeInsets.only(bottom: 6.h),
@@ -372,7 +427,8 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
                       onChanged: (val) =>
                           setState(() => _parentalDeclaration = val ?? false),
                     ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
 
@@ -468,6 +524,44 @@ class _DpdpaPolicyDialogState extends State<DpdpaPolicyDialog> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildViewMoreButton() {
+    return InkWell(
+      onTap: () => setState(() => _isPolicyExpanded = !_isPolicyExpanded),
+      borderRadius: BorderRadius.circular(20.r),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+        decoration: BoxDecoration(
+          color: const Color(0xFFD4AF37).withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20.r),
+          border: Border.all(
+            color: const Color(0xFFD4AF37).withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _isPolicyExpanded ? 'View Less' : 'View More',
+              style: TextStyle(
+                color: const Color(0xFFE6C567),
+                fontSize: 11.sp,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            SizedBox(width: 2.w),
+            Icon(
+              _isPolicyExpanded
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: const Color(0xFFE6C567),
+              size: 15.sp,
+            ),
+          ],
         ),
       ),
     );

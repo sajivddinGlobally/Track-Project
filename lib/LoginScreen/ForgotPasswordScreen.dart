@@ -91,7 +91,7 @@ class _ForgotPassWordScreenState extends ConsumerState<ForgotPassWordScreen> {
 
                 // Description
                 const Text(
-                  "Enter your registered email address or mobile number to receive an OTP code.",
+                  "Enter your registered email address to receive an OTP",
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white70,
@@ -109,14 +109,14 @@ class _ForgotPassWordScreenState extends ConsumerState<ForgotPassWordScreen> {
                   keyboardType: TextInputType.emailAddress,
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
-                      return 'Please enter email or mobile number';
+                      return 'Please enter email';
                     }
                     return null;
                   },
                   decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Email or Mobile Number',
-                    hintText: 'Enter your email or phone',
+                    labelText: 'Email',
+                    hintText: 'Enter your email ',
                     labelStyle: const TextStyle(
                       color: Colors.white60,
                       fontSize: 14,
@@ -193,8 +193,7 @@ class _ForgotPassWordScreenState extends ConsumerState<ForgotPassWordScreen> {
                                     MaterialPageRoute(
                                       builder: (context) =>
                                           ForgotPasswordOtpVerifyScreen(
-                                            email: _emailController.text
-                                                .trim(),
+                                            email: _emailController.text.trim(),
                                             role: widget.initialRole,
                                           ),
                                     ),

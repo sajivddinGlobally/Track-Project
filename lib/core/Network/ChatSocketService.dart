@@ -11,6 +11,7 @@ class ChatSocketService {
   io.Socket? _socket;
   final String receiverId;
   final void Function(SocketChatMessage message)? onNewMessage;
+  final void Function(List<String> messageIds, String? readerId)? onMessagesRead;
   final void Function(String? lockReason)? onChatLocked;
   final void Function()? onRequestAccepted;
   final void Function(bool isConnected)? onConnectionChanged;
@@ -18,6 +19,7 @@ class ChatSocketService {
   ChatSocketService({
     required this.receiverId,
     this.onNewMessage,
+    this.onMessagesRead,
     this.onChatLocked,
     this.onRequestAccepted,
     this.onConnectionChanged,
@@ -47,6 +49,7 @@ class ChatSocketService {
       log('[ChatSocket] Connected! Joining chat room: $receiverId');
       onConnectionChanged?.call(true);
       socket.emit('join_chat', {'receiverId': receiverId});
+      socket.emit('mark_messages_read', {'senderId': receiverId});
     });
 
     socket.on('new_message', (dynamic data) {
@@ -61,6 +64,22 @@ class ChatSocketService {
         }
       } catch (e) {
         log('[ChatSocket] Error parsing new_message: $e');
+      }
+    });
+
+    socket.on('messages_read', (dynamic data) {
+      log('[ChatSocket] messages_read event received: $data');
+      try {
+        if (data is Map) {
+          final rawIds = data['messageIds'];
+          final ids = rawIds is List
+              ? rawIds.map((e) => e.toString()).toList()
+              : <String>[];
+          final readerId = data['readerId']?.toString();
+          onMessagesRead?.call(ids, readerId);
+        }
+      } catch (e) {
+        log('[ChatSocket] Error parsing messages_read: $e');
       }
     });
 
@@ -91,6 +110,12 @@ class ChatSocketService {
     });
 
     socket.connect();
+  }
+
+  void markMessagesRead() {
+    if (_socket?.connected != true) return;
+    log('[ChatSocket] Emitting mark_messages_read for senderId: $receiverId');
+    _socket?.emit('mark_messages_read', {'senderId': receiverId});
   }
 
   void sendMessage(String text) {

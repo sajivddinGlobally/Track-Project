@@ -96,7 +96,9 @@ import '../Data/BodyModel/CompleteAdultReconsentBodyModel.dart';
 import '../Data/BodyModel/SwitchRoleBodyModel.dart';
 import '../Data/BodyModel/ChildApprovalDecisionBodyModel.dart';
 import '../Data/ResponseModel/CompleteAdultReconsentResModel.dart';
+import '../Data/BodyModel/ValidateAddressBodyModel.dart';
 import '../Data/ResponseModel/ChildApprovalsResModel.dart';
+import '../Data/ResponseModel/ValidateAddressResModel.dart';
 import '../Data/ResponseModel/ChildApprovalDecisionResModel.dart';
 
 part 'ApiStateNetwork.g.dart';
@@ -447,5 +449,11 @@ abstract class ApiStateNetwork {
   Future<ChildApprovalDecisionResModel> decideChildApproval(
     @Path("approvalId") String approvalId,
     @Body() ChildApprovalDecisionBodyModel body,
+  );
+
+  @POST("/api/v1/auth/validate-address")
+  @Extra(<String, Object>{'suppressErrorSnackbar': true})
+  Future<ValidateAddressResModel> validateAddress(
+    @Body() ValidateAddressBodyModel body,
   );
 }

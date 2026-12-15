@@ -536,6 +536,9 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
       _checkPermissions();
       // Already streaming (incl. in background): do not restart on every resume.
       if (_locationSub == null) _startLocationUpdates();
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+        FcmNotificationService.notifyNotificationsRefresh();
+      }
     }
   }
 

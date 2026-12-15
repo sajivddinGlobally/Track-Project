@@ -9,8 +9,10 @@ import 'package:geolocator/geolocator.dart';
 import 'package:hive/hive.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
+import 'package:track_loved/DrawerScreen/PostBusinessOpportunitiesScreen.dart';
 import 'package:track_loved/DrawerScreen/PostJobOpprtunities.dart';
 import 'package:track_loved/DrawerScreen/provider/getBussinessProfileProvider.dart';
+import 'package:track_loved/HomeScreen/DashboardScreen.dart';
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/BusinessProfileBodyModel.dart';
@@ -18,16 +20,22 @@ import 'package:track_loved/core/Data/BodyModel/BusinessVerifyGstBodyModel.dart'
 import 'package:track_loved/core/Data/BodyModel/BusinessVerifyPanBodyModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/BusinessProfileResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getBusinnesProfileModel.dart';
+import 'package:track_loved/core/Utils/RoleSwitchHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 class CompanyProfileScreen extends ConsumerStatefulWidget {
   final bool isEdit;
   final Datum? existingData;
+  final bool fromUserOpportunityPopup;
+  final bool isJobPosting;
 
   const CompanyProfileScreen({
     super.key,
     this.isEdit = false,
     this.existingData,
+    this.fromUserOpportunityPopup = false,
+    this.isJobPosting = false,
   });
 
   @override
@@ -39,7 +47,21 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _formKey = GlobalKey<FormState>();
 
+  bool get _isCompanySession =>
+      Hive.isBoxOpen('userdata') &&
+      Hive.box('userdata').get('role')?.toString().trim().toLowerCase() ==
+          'company';
+
+  bool get _isPaymentAlreadyCompleted =>
+      Hive.isBoxOpen('userdata') &&
+      Hive.box('userdata').get('isCompanyPaymentCompleted') == true;
+
+  bool get _shouldShowCin =>
+      _selectedCompanyType != 'Proprietorship' &&
+      _selectedCompanyType != 'Partnership';
+
   bool get _isEditMode {
+    if (!_isCompanySession) return false;
     if (widget.isEdit && widget.existingData != null) return true;
     final profileList = ref.read(getBussinessProfileProvider).value?.data;
     if (profileList != null &&
@@ -108,6 +130,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   String? _verificationSessionId;
   bool _isGstVerified = false;
   bool _isPanVerified = false;
+  bool _isAadhaarVerified = false;
+  String? _aadhaarSessionId;
+  String? _aadhaarTransactionId;
   String? _verifiedGst; // number that passed; editing the field clears it
   String? _verifiedPan;
   bool _isVerifyingGst = false;
@@ -162,16 +187,22 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     _initRazorpay();
     _gstController.addListener(_autoExtractPanFromGst);
     final box = Hive.box('userdata');
-    final profileData = ref.read(getBussinessProfileProvider).value?.data;
-    final datum =
-        widget.existingData ??
-        (profileData != null && profileData.isNotEmpty
-            ? profileData.first
-            : null);
+    final isCompanyRole =
+        box.get('role')?.toString().trim().toLowerCase() == 'company';
+    final profileData = isCompanyRole
+        ? ref.read(getBussinessProfileProvider).value?.data
+        : null;
+    final datum = isCompanyRole
+        ? (widget.existingData ??
+              (profileData != null && profileData.isNotEmpty
+                  ? profileData.first
+                  : null))
+        : null;
 
     final isComplete =
-        box.get('isCompanyProfileComplete', defaultValue: false) as bool;
-    final hasExistingProfile = datum != null || isComplete;
+        isCompanyRole &&
+        (box.get('isCompanyProfileComplete', defaultValue: false) as bool);
+    final hasExistingProfile = isCompanyRole && (datum != null || isComplete);
 
     if (hasExistingProfile) {
       final savedCompName =
@@ -199,7 +230,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
           (savedCompanyPhone != loginPhone ? savedCompanyPhone : '');
       _authorizedPersonNameController.text =
           datum?.authorizedPersonName ??
-          box.get('companyAuthorizedPersonName', defaultValue: '')?.toString() ??
+          box
+              .get('companyAuthorizedPersonName', defaultValue: '')
+              ?.toString() ??
           '';
       _authorizedMobileController.text =
           datum?.authorizedMobile ??
@@ -458,8 +491,6 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     if (_panNameController.text.trim().isEmpty) {
       _panNameController.text = _companyNameController.text.trim();
     }
-    final confirmed = await _askPanDetails(pan);
-    if (confirmed != true || !mounted || _incorporationDate == null) return;
 
     setState(() => _isVerifyingPan = true);
     try {
@@ -468,9 +499,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
           .verifyBusinessPanData(
             BusinessVerifyPanBodyModel(
               panNumber: pan,
-              nameAsPerPan: _panNameController.text.trim(),
-              dateOfBirth: _formatYmd(_incorporationDate!),
               sessionId: _verificationSessionId ?? '',
+              termsAccepted: true,
+              consentAccepted: true,
             ),
           );
       if (!mounted) return;
@@ -776,7 +807,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
             : null,
         gstNumber: _gstController.text.trim().toUpperCase(),
         companyPanNumber: _panController.text.trim().toUpperCase(),
-        cinNumber: _cinController.text.trim().toUpperCase(),
+        cinNumber: _shouldShowCin
+            ? _cinController.text.trim().toUpperCase()
+            : '',
         // Verified -> send the session so the profile saves as verified.
         // Not verified -> omit it; profile saves unverified ("pending").
         verificationSessionId: (_isGstVerified || _isPanVerified)
@@ -794,102 +827,28 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
       );
 
       try {
-        final authService = ref.read(authServiceProvider);
-        final isEditMode = _isEditMode;
-
-        // Step 1: Submit profile POST /api/v1/business/profile
-        BusinessProfileResModel response;
-        if (isEditMode) {
-          try {
-            response = await authService.updateBusinessProfileData(body);
-            // If backend says profile not found, fallback to POST
-            if (response.message?.toLowerCase().contains(
-                      'submit a profile first',
-                    ) ==
-                    true ||
-                response.message?.toLowerCase().contains('not found') == true) {
-              log(
-                '[Profile] 404 on PATCH, falling back to POST /api/v1/business/profile',
-              );
-              response = await authService.saveBusinessProfileData(body);
-            }
-          } on DioException catch (dioErr) {
-            final msg = dioErr.response?.data?['message']?.toString() ?? '';
-            if (dioErr.response?.statusCode == 404 ||
-                msg.toLowerCase().contains('submit a profile first')) {
-              log(
-                '[Profile] DioException 404 on PATCH, falling back to POST /api/v1/business/profile',
-              );
-              response = await authService.saveBusinessProfileData(body);
-            } else {
-              rethrow;
-            }
-          }
-        } else {
-          response = await authService.saveBusinessProfileData(body);
-        }
-
-        // Check if payment is required / pending: directly start payment flow without intermediate dialog
-        final bool needsPayment =
-            response.isPaymentPending == true ||
-            response.requiresPayment == true ||
-            (response.isCompanyPaymentCompleted == false &&
-                (response.message?.toLowerCase().contains('payment') ==
-                    true)) ||
-            (response.success == false &&
-                (response.message?.toLowerCase().contains(
-                          'payment before submitting',
-                        ) ==
-                        true ||
-                    response.message?.toLowerCase().contains(
-                          'complete the company profile payment',
-                        ) ==
-                        true));
-
-        if (needsPayment) {
-          _pendingProfileBody = body;
-          await _startCompanyProfilePayment();
-          return;
-        }
-
-        if (response.success == false) {
-          setState(() {
-            _isLoading = false;
-          });
-          if (!mounted) return;
-          showErrorSnackBar(
-            response.message ?? 'Failed to submit profile',
-            context,
+        // If opened from a personal User account, switch-role ONLY now at Submit/Pay time
+        // so Back before submitting never creates an empty company account in DB.
+        if (!_isCompanySession) {
+          final switched = await RoleSwitchHelper.performSilentRoleSwitch(
+            ref: ref,
+            targetRole: 'company',
+            isHindi: _isHindi,
           );
-          return;
+          if (switched == null || !mounted) {
+            return;
+          }
         }
 
-        await _handleSuccessfulSubmission(response.message, isEditMode);
-      } on DioException catch (dioErr) {
-        if (!mounted) return;
-        final resData = dioErr.response?.data;
-        final statusCode = dioErr.response?.statusCode;
-        final bool isPaymentRequired =
-            statusCode == 402 ||
-            (resData is Map &&
-                (resData['requiresPayment'] == true ||
-                    resData['isPaymentPending'] == true ||
-                    resData['isCompanyPaymentCompleted'] == false ||
-                    (resData['message']?.toString().toLowerCase().contains(
-                          'payment',
-                        ) ==
-                        true)));
-
-        if (isPaymentRequired) {
+        // Step 1: Payment first if not yet paid (skip payment if already paid or editing)
+        if (!_isPaymentAlreadyCompleted && !_isEditMode) {
           _pendingProfileBody = body;
           await _startCompanyProfilePayment();
           return;
         }
 
-        final msg =
-            (resData is Map ? resData['message']?.toString() : null) ??
-            dioErr.message;
-        showErrorSnackBar(msg ?? 'Failed to submit profile', context);
+        // Already paid (e.g., retry after GST/PAN error or edit): Step 2 -> Step 3 directly
+        await _verifyGstAndPanAndSubmitProfile(body);
       } catch (e) {
         if (!mounted) return;
         log(e.toString());
@@ -900,6 +859,285 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
           });
         }
       }
+    }
+  }
+
+  /// Step 2 (verify-gst -> verify-pan) followed by Step 3 (POST/PATCH profile).
+  /// Called after payment succeeds, or directly when payment was already completed.
+  Future<void> _verifyGstAndPanAndSubmitProfile(
+    BusinessProfileBodyModel baseBody,
+  ) async {
+    final authService = ref.read(authServiceProvider);
+    final gst = _gstController.text.trim().toUpperCase();
+    final pan = _panController.text.trim().toUpperCase();
+
+    // Step 2a: Verify GST
+    if (!_isGstVerified ||
+        _verifiedGst != gst ||
+        _verificationSessionId == null ||
+        _verificationSessionId!.isEmpty) {
+      try {
+        final location = await _locationForGstVerification();
+        final gstRes = await authService.verifyBusinessGstData(
+          BusinessVerifyGstBodyModel(
+            gstNumber: gst,
+            sessionId: _verificationSessionId ?? '',
+            termsAccepted: true,
+            consentAccepted: true,
+            languageCode: _isHindi ? 'hi' : 'en',
+            userSubmittedLocation: location,
+          ),
+        );
+        if (!mounted) return;
+        if (gstRes.sessionId != null && gstRes.sessionId!.isNotEmpty) {
+          _verificationSessionId = gstRes.sessionId;
+        }
+        if (gstRes.success && gstRes.isGstVerified) {
+          setState(() {
+            _isGstVerified = true;
+            _verifiedGst = gst;
+          });
+        } else {
+          showErrorSnackBar(
+            gstRes.message ??
+                (_isHindi
+                    ? 'GST सत्यापन विफल रहा। कृपया सही GST दर्ज करें।'
+                    : 'GST verification failed. Please check your GST number.'),
+            context,
+          );
+          return;
+        }
+      } on DioException catch (e) {
+        log('[CompanyKYC] Step 2a verify-gst failed: ${e.response?.data}');
+        if (!mounted) return;
+        final msg = e.response?.data is Map
+            ? e.response?.data['message']?.toString()
+            : null;
+        if (msg != null && msg.isNotEmpty) {
+          showErrorSnackBar(msg, context);
+        }
+        return;
+      }
+    }
+
+    // Step 2b: Verify PAN (no DOB / nameAsPerPan needed)
+    if (!_isPanVerified || _verifiedPan != pan) {
+      try {
+        final panRes = await authService.verifyBusinessPanData(
+          BusinessVerifyPanBodyModel(
+            panNumber: pan,
+            sessionId: _verificationSessionId ?? '',
+            termsAccepted: true,
+            consentAccepted: true,
+          ),
+        );
+        if (!mounted) return;
+        if (panRes.sessionId != null && panRes.sessionId!.isNotEmpty) {
+          _verificationSessionId = panRes.sessionId;
+        }
+        if (panRes.success && panRes.isPanVerified) {
+          setState(() {
+            _isPanVerified = true;
+            _verifiedPan = pan;
+          });
+        } else {
+          showErrorSnackBar(
+            panRes.message ??
+                (_isHindi
+                    ? 'PAN सत्यापन विफल रहा। कृपया सही PAN दर्ज करें।'
+                    : 'PAN verification failed. Please check your PAN number.'),
+            context,
+          );
+          return;
+        }
+      } on DioException catch (e) {
+        log('[CompanyKYC] Step 2b verify-pan failed: ${e.response?.data}');
+        if (!mounted) return;
+        final msg = e.response?.data is Map
+            ? e.response?.data['message']?.toString()
+            : null;
+        if (msg != null && msg.isNotEmpty) {
+          showErrorSnackBar(msg, context);
+        }
+        return;
+      }
+    }
+
+    // Step 2c: Employee DigiLocker Aadhaar Verification (only when designation == 'employee')
+    if (_selectedDesignation == 'employee' && !_isAadhaarVerified) {
+      try {
+        final initRes = await authService.initBusinessAadhaarVerify(
+          sessionId: _verificationSessionId,
+        );
+        if (!mounted) return;
+
+        _aadhaarSessionId =
+            initRes['sessionId']?.toString() ?? _aadhaarSessionId;
+        _aadhaarTransactionId =
+            initRes['transactionId']?.toString() ?? _aadhaarTransactionId;
+
+        if (initRes['isAadhaarVerified'] == true) {
+          setState(() => _isAadhaarVerified = true);
+        } else {
+          final kycUrl =
+              (initRes['redirectUrl'] ?? initRes['kycUrl'])?.toString() ?? '';
+          if (kycUrl.isEmpty) {
+            showErrorSnackBar(
+              initRes['message']?.toString() ??
+                  (_isHindi
+                      ? 'DigiLocker लिंक प्राप्त नहीं हो सका।'
+                      : 'Could not initialize DigiLocker verification.'),
+              context,
+            );
+            return;
+          }
+
+          final completedWebView = await Navigator.push<bool>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => _DigiLockerAadhaarWebViewPage(
+                url: kycUrl,
+                isHindi: _isHindi,
+              ),
+            ),
+          );
+          if (!mounted) return;
+          if (completedWebView != true) {
+            showErrorSnackBar(
+              _isHindi
+                  ? 'आगे बढ़ने के लिए कृपया DigiLocker आधार सत्यापन पूरा करें।'
+                  : 'Please complete DigiLocker Aadhaar verification to continue.',
+              context,
+            );
+            return;
+          }
+
+          // Fetch verification status using same sessionId/transactionId (max 3 attempts)
+          bool aadhaarVerified = false;
+          String? lastFetchError;
+          for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+              final fetchRes = await authService.fetchBusinessAadhaarVerify(
+                sessionId: _aadhaarSessionId,
+                transactionId: _aadhaarTransactionId,
+              );
+              if (!mounted) return;
+              if (fetchRes['isAadhaarVerified'] == true) {
+                aadhaarVerified = true;
+                break;
+              }
+              lastFetchError = fetchRes['message']?.toString();
+            } on DioException catch (e) {
+              lastFetchError = e.response?.data is Map
+                  ? e.response?.data['message']?.toString()
+                  : null;
+            }
+            if (attempt < 3) {
+              await Future.delayed(const Duration(seconds: 2));
+            }
+          }
+
+          if (!aadhaarVerified) {
+            showErrorSnackBar(
+              (lastFetchError != null && lastFetchError.isNotEmpty)
+                  ? lastFetchError
+                  : (_isHindi
+                        ? 'आधार सत्यापन विफल रहा। कृपया पुनः प्रयास करें।'
+                        : 'Aadhaar verification failed. Please try again.'),
+              context,
+            );
+            return;
+          }
+
+          setState(() => _isAadhaarVerified = true);
+        }
+      } on DioException catch (e) {
+        log('[CompanyKYC] Step 2c verify-aadhaar failed: ${e.response?.data}');
+        if (!mounted) return;
+        final msg = e.response?.data is Map
+            ? e.response?.data['message']?.toString()
+            : null;
+        if (msg != null && msg.isNotEmpty) {
+          showErrorSnackBar(msg, context);
+        }
+        return;
+      }
+    }
+
+    // Step 3: Submit Company Profile with verificationSessionId
+    final bodyWithSession = BusinessProfileBodyModel(
+      registeredCompanyName: baseBody.registeredCompanyName,
+      companyType: baseBody.companyType,
+      companyEmail: baseBody.companyEmail,
+      companyPhoneNumber: baseBody.companyPhoneNumber,
+      authorisedPersonName: baseBody.authorisedPersonName,
+      authorisedPersonDesignation: baseBody.authorisedPersonDesignation,
+      authorisedPersonMobile: baseBody.authorisedPersonMobile,
+      aadhaarNumber: baseBody.aadhaarNumber,
+      gstNumber: baseBody.gstNumber,
+      companyPanNumber: baseBody.companyPanNumber,
+      cinNumber: baseBody.cinNumber,
+      verificationSessionId: _verificationSessionId,
+      registeredCorporateAddress: baseBody.registeredCorporateAddress,
+      city: baseBody.city,
+      state: baseBody.state,
+      pincode: baseBody.pincode,
+      officialWebsite: baseBody.officialWebsite,
+      purposeLimitation: baseBody.purposeLimitation,
+      locationTrackingBlindness: baseBody.locationTrackingBlindness,
+      applicantErasureMandate: baseBody.applicantErasureMandate,
+      noEmploymentRelationship: baseBody.noEmploymentRelationship,
+    );
+
+    final isEditMode = _isEditMode;
+    try {
+      BusinessProfileResModel response;
+      if (isEditMode) {
+        try {
+          response = await authService.updateBusinessProfileData(
+            bodyWithSession,
+          );
+          if (response.message?.toLowerCase().contains(
+                    'submit a profile first',
+                  ) ==
+                  true ||
+              response.message?.toLowerCase().contains('not found') == true) {
+            response = await authService.saveBusinessProfileData(
+              bodyWithSession,
+            );
+          }
+        } on DioException catch (dioErr) {
+          final msg = dioErr.response?.data?['message']?.toString() ?? '';
+          if (dioErr.response?.statusCode == 404 ||
+              msg.toLowerCase().contains('submit a profile first')) {
+            response = await authService.saveBusinessProfileData(
+              bodyWithSession,
+            );
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        response = await authService.saveBusinessProfileData(bodyWithSession);
+      }
+
+      if (!mounted) return;
+      if (response.success == false) {
+        showErrorSnackBar(
+          response.message ?? 'Failed to submit profile',
+          context,
+        );
+        return;
+      }
+
+      await _handleSuccessfulSubmission(response.message, isEditMode);
+    } on DioException catch (dioErr) {
+      if (!mounted) return;
+      final resData = dioErr.response?.data;
+      final msg =
+          (resData is Map ? resData['message']?.toString() : null) ??
+          dioErr.message;
+      showErrorSnackBar(msg ?? 'Failed to submit profile', context);
     }
   }
 
@@ -1022,29 +1260,11 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
         await box.put('isCompanyPaymentCompleted', true);
         await box.put('isPaymentPending', false);
 
-        // Step 5: Dobara POST /api/v1/business/profile submit karo
+        // Step 2 (verify-gst -> verify-pan) & Step 3 (POST/PATCH profile)
         if (_pendingProfileBody != null) {
-          final res = _isEditMode
-              ? await authService.updateBusinessProfileData(
-                  _pendingProfileBody!,
-                )
-              : await authService.saveBusinessProfileData(_pendingProfileBody!);
-          if (res.success == false) {
-            setState(() {
-              _isLoading = false;
-            });
-            if (!mounted) return;
-            showErrorSnackBar(
-              res.message ?? 'Failed to submit profile after payment',
-              context,
-            );
-            return;
-          }
-          await _handleSuccessfulSubmission(
-            res.message ?? 'Business profile submitted for admin approval.',
-            _isEditMode,
-          );
-        } else {
+          await _verifyGstAndPanAndSubmitProfile(_pendingProfileBody!);
+        }
+        if (mounted) {
           setState(() {
             _isLoading = false;
           });
@@ -1111,6 +1331,22 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                     : 'Business profile submitted for admin approval.')),
       context,
     );
+
+    if (widget.fromUserOpportunityPopup) {
+      final nav = Navigator.of(context);
+      nav.pushAndRemoveUntil(
+        CupertinoPageRoute(builder: (_) => const DynamicDashboardScreen()),
+        (_) => false,
+      );
+      nav.push(
+        CupertinoPageRoute(
+          builder: (_) => widget.isJobPosting
+              ? const PostJobOpportunitiesScreen()
+              : const PostBusinessOpportunitiesScreen(),
+        ),
+      );
+      return;
+    }
 
     if (Navigator.canPop(context)) {
       Navigator.pop(context, true);
@@ -1374,7 +1610,12 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                             );
                           }).toList(),
                           onChanged: (val) {
-                            setState(() => _selectedCompanyType = val);
+                            setState(() {
+                              _selectedCompanyType = val;
+                              if (!_shouldShowCin) {
+                                _cinController.clear();
+                              }
+                            });
                           },
                         ),
                         SizedBox(height: 14.h),
@@ -1519,9 +1760,7 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                         // Mobile Number
                         _buildTextField(
                           controller: _authorizedMobileController,
-                          label: _isHindi
-                              ? 'मोबाइल नंबर *'
-                              : 'Mobile Number *',
+                          label: _isHindi ? 'मोबाइल नंबर *' : 'Mobile Number *',
                           hint: 'e.g., 9876543210',
                           validatorMsg: _isHindi
                               ? 'कृपया मान्य 10 अंकों का मोबाइल नंबर दर्ज करें'
@@ -1669,32 +1908,34 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                         ),
                         SizedBox(height: 14.h),
 
-                        // CIN (optional)
-                        _buildTextField(
-                          controller: _cinController,
-                          label: _isHindi
-                              ? 'CIN नंबर (वैकल्पिक)'
-                              : 'CIN Number (Optional)',
-                          hint: 'U72900MH2018PTC123456',
-                          validatorMsg: '',
-                          icon: Icons.numbers_rounded,
-                          textCapitalization: TextCapitalization.characters,
-                          maxLength: 21,
-                          isRequired: false,
-                          customValidator: (val) {
-                            final clean = val?.trim().toUpperCase() ?? '';
-                            if (clean.isEmpty) return null;
-                            if (!RegExp(
-                              r'^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$',
-                            ).hasMatch(clean)) {
-                              return _isHindi
-                                  ? 'अमान्य CIN (21 अक्षर, उदा. U72900MH2018PTC123456)'
-                                  : 'Invalid CIN (21 characters, e.g. U72900MH2018PTC123456)';
-                            }
-                            return null;
-                          },
-                        ),
-                        SizedBox(height: 12.h),
+                        // CIN (optional, hidden for Proprietorship & Partnership)
+                        if (_shouldShowCin) ...[
+                          _buildTextField(
+                            controller: _cinController,
+                            label: _isHindi
+                                ? 'CIN नंबर (वैकल्पिक)'
+                                : 'CIN Number (Optional)',
+                            hint: 'U72900MH2018PTC123456',
+                            validatorMsg: '',
+                            icon: Icons.numbers_rounded,
+                            textCapitalization: TextCapitalization.characters,
+                            maxLength: 21,
+                            isRequired: false,
+                            customValidator: (val) {
+                              final clean = val?.trim().toUpperCase() ?? '';
+                              if (clean.isEmpty) return null;
+                              if (!RegExp(
+                                r'^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$',
+                              ).hasMatch(clean)) {
+                                return _isHindi
+                                    ? 'अमान्य CIN (21 अक्षर, उदा. U72900MH2018PTC123456)'
+                                    : 'Invalid CIN (21 characters, e.g. U72900MH2018PTC123456)';
+                              }
+                              return null;
+                            },
+                          ),
+                          SizedBox(height: 12.h),
+                        ],
                         _buildKycConsentTile(),
                         SizedBox(height: 24.h),
                         // Section 3: Address & Web Presence
@@ -2195,6 +2436,8 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                                                     : '₹250 भुगतान और सत्यापन के लिए सबमिट करें')
                                               : (_isEditMode
                                                     ? 'SAVE & UPDATE CREDENTIALS'
+                                                    : _isPaymentAlreadyCompleted
+                                                    ? 'SUBMIT FOR VERIFICATION'
                                                     : 'PAY ₹250 & SUBMIT FOR VERIFICATION'),
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
@@ -2676,6 +2919,92 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
                   return null;
                 }
               : null),
+    );
+  }
+}
+
+class _DigiLockerAadhaarWebViewPage extends StatefulWidget {
+  final String url;
+  final bool isHindi;
+
+  const _DigiLockerAadhaarWebViewPage({
+    required this.url,
+    required this.isHindi,
+  });
+
+  @override
+  State<_DigiLockerAadhaarWebViewPage> createState() =>
+      _DigiLockerAadhaarWebViewPageState();
+}
+
+class _DigiLockerAadhaarWebViewPageState
+    extends State<_DigiLockerAadhaarWebViewPage> {
+  late final WebViewController _controller;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (_) {
+            if (mounted) setState(() => _isLoading = true);
+          },
+          onPageFinished: (url) {
+            if (mounted) setState(() => _isLoading = false);
+            final lower = url.toLowerCase();
+            if (lower.contains('callback') ||
+                lower.contains('success') ||
+                lower.contains('tracklovedones.com')) {
+              if (mounted) Navigator.pop(context, true);
+            }
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.url));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F3D38),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B4F4A),
+        title: Text(
+          widget.isHindi
+              ? 'DigiLocker आधार सत्यापन'
+              : 'DigiLocker Aadhaar Verification',
+          style: TextStyle(color: Colors.white, fontSize: 16.sp),
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.close, color: Colors.white),
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              widget.isHindi ? 'सत्यापित करें' : 'Done',
+              style: TextStyle(
+                color: const Color(0xFFE6C567),
+                fontWeight: FontWeight.bold,
+                fontSize: 14.sp,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          WebViewWidget(controller: _controller),
+          if (_isLoading)
+            const Center(
+              child: CircularProgressIndicator(color: Color(0xFFD4AF37)),
+            ),
+        ],
+      ),
     );
   }
 }

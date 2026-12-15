@@ -44,6 +44,7 @@ class _CorporateConsentDialogState extends State<CorporateConsentDialog> {
 
   int _selectedTabIndex =
       0; // 0 = Corporate Privacy Policy, 1 = Corporate Terms of Use
+  bool _isPolicyExpanded = false;
 
   bool get _allAccepted =>
       _termsAndPrivacyAccepted &&
@@ -281,12 +282,59 @@ You agree to defend, indemnify, and hold harmless People Connect, its founders, 
                 ),
               ),
 
-              // Scrollable Policy / Terms Document Viewer
-              Expanded(
-                flex: 4,
-                child: Container(
-                  margin: EdgeInsets.fromLTRB(16.w, 8.h, 16.w, 6.h),
-                  padding: EdgeInsets.all(12.r),
+              // Policy / Terms Document Viewer (Compact preview by default, expands on View More)
+              if (_isPolicyExpanded)
+                Expanded(
+                  flex: 4,
+                  child: Container(
+                    margin: EdgeInsets.fromLTRB(16.w, 8.h, 16.w, 6.h),
+                    padding: EdgeInsets.fromLTRB(12.r, 12.r, 12.r, 8.r),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(10.r),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: RawScrollbar(
+                            thumbColor: const Color(
+                              0xFFD4AF37,
+                            ).withValues(alpha: 0.6),
+                            radius: Radius.circular(6.r),
+                            thickness: 4.w,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              physics: const BouncingScrollPhysics(),
+                              padding: EdgeInsets.only(right: 8.w),
+                              child: Text(
+                                _selectedTabIndex == 0
+                                    ? _corporatePrivacyPolicyText
+                                    : _corporateTermsOfUseText,
+                                style: TextStyle(
+                                  fontSize: 11.5.sp,
+                                  height: 1.48,
+                                  color: Colors.white.withValues(alpha: 0.88),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: 6.h),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: _buildViewMoreButton(),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  margin: EdgeInsets.fromLTRB(16.w, 6.h, 16.w, 4.h),
+                  padding: EdgeInsets.fromLTRB(10.r, 8.r, 10.r, 6.r),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.28),
                     borderRadius: BorderRadius.circular(10.r),
@@ -294,32 +342,35 @@ You agree to defend, indemnify, and hold harmless People Connect, its founders, 
                       color: Colors.white.withValues(alpha: 0.08),
                     ),
                   ),
-                  child: RawScrollbar(
-                    thumbColor: const Color(0xFFD4AF37).withValues(alpha: 0.6),
-                    radius: Radius.circular(6.r),
-                    thickness: 4.w,
-                    thumbVisibility: true,
-                    child: SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: EdgeInsets.only(right: 8.w),
-                      child: Text(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
                         _selectedTabIndex == 0
                             ? _corporatePrivacyPolicyText
                             : _corporateTermsOfUseText,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.5.sp,
-                          height: 1.48,
+                          fontSize: 11.sp,
+                          height: 1.38,
                           color: Colors.white.withValues(alpha: 0.88),
                         ),
                       ),
-                    ),
+                      SizedBox(height: 4.h),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _buildViewMoreButton(),
+                      ),
+                    ],
                   ),
                 ),
-              ),
 
               // 4 Required Unbundled Corporate Checkboxes
-              Expanded(
-                flex: 5,
+              Flexible(
+                fit: _isPolicyExpanded ? FlexFit.tight : FlexFit.loose,
+                flex: _isPolicyExpanded ? 5 : 1,
                 child: Container(
                   margin: EdgeInsets.symmetric(horizontal: 14.w),
                   child: RawScrollbar(
@@ -494,6 +545,44 @@ You agree to defend, indemnify, and hold harmless People Connect, its founders, 
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildViewMoreButton() {
+    return InkWell(
+      onTap: () => setState(() => _isPolicyExpanded = !_isPolicyExpanded),
+      borderRadius: BorderRadius.circular(20.r),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+        decoration: BoxDecoration(
+          color: const Color(0xFFD4AF37).withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20.r),
+          border: Border.all(
+            color: const Color(0xFFD4AF37).withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _isPolicyExpanded ? 'View Less' : 'View More',
+              style: TextStyle(
+                color: const Color(0xFFE6C567),
+                fontSize: 11.sp,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            SizedBox(width: 2.w),
+            Icon(
+              _isPolicyExpanded
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: const Color(0xFFE6C567),
+              size: 15.sp,
+            ),
+          ],
         ),
       ),
     );

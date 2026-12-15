@@ -98,7 +98,9 @@ import '../Data/BodyModel/CompleteAdultReconsentBodyModel.dart';
 import '../Data/BodyModel/SwitchRoleBodyModel.dart';
 import '../Data/BodyModel/ChildApprovalDecisionBodyModel.dart';
 import '../Data/ResponseModel/CompleteAdultReconsentResModel.dart';
+import '../Data/BodyModel/ValidateAddressBodyModel.dart';
 import '../Data/ResponseModel/ChildApprovalsResModel.dart';
+import '../Data/ResponseModel/ValidateAddressResModel.dart';
 import '../Data/ResponseModel/ChildApprovalDecisionResModel.dart';
 
 class Authservice {
@@ -521,6 +523,54 @@ class Authservice {
     } catch (e) {
       rethrow;
     }
+  }
+
+  Future<ValidateAddressResModel> validateAddressData({
+    required String city,
+    required String state,
+    required String pincode,
+  }) async {
+    final body = ValidateAddressBodyModel(
+      city: city,
+      state: state,
+      pincode: pincode,
+    );
+    return await api.validateAddress(body);
+  }
+
+  Future<Map<String, dynamic>> initBusinessAadhaarVerify({
+    String? sessionId,
+  }) async {
+    final res = await dio!.post(
+      '/api/v1/business/verify-aadhaar/init',
+      data: {
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        'termsAccepted': true,
+        'consentAccepted': true,
+      },
+    );
+    if (res.data is Map) {
+      return Map<String, dynamic>.from(res.data as Map);
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> fetchBusinessAadhaarVerify({
+    String? sessionId,
+    String? transactionId,
+  }) async {
+    final res = await dio!.post(
+      '/api/v1/business/verify-aadhaar/fetch',
+      data: {
+        if (sessionId != null && sessionId.isNotEmpty) 'sessionId': sessionId,
+        if (transactionId != null && transactionId.isNotEmpty)
+          'transactionId': transactionId,
+      },
+    );
+    if (res.data is Map) {
+      return Map<String, dynamic>.from(res.data as Map);
+    }
+    return <String, dynamic>{};
   }
 
   Future<GetLawContentResModel> getLawContentByState({

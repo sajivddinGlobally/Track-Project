@@ -463,17 +463,22 @@ class _AddNetworkSearchScreenState
       return;
     }
 
-    final deviceContacts = await _loadDeviceContactsForCheck();
-    final existingMatch = _findExactExistingContact(cleanPhone, deviceContacts);
-    if (existingMatch != null) {
-      if (!mounted) return;
-      showErrorSnackBar(
-        _isHindi
-            ? 'यह नंबर (${existingMatch.name}) पहले से Google / फ़ोन संपर्क में मौजूद है। इसे मैन्युअल नहीं जोड़ा जा सकता।'
-            : 'This number (${existingMatch.name}) already exists in your Google / Phone contacts.',
-        context,
+    if (_hasSyncedContactsInVisit) {
+      final deviceContacts = await _loadDeviceContactsForCheck();
+      final existingMatch = _findExactExistingContact(
+        cleanPhone,
+        deviceContacts,
       );
-      return;
+      if (existingMatch != null) {
+        if (!mounted) return;
+        showErrorSnackBar(
+          _isHindi
+              ? 'यह नंबर (${existingMatch.name}) पहले से Google / फ़ोन संपर्क में मौजूद है। इसे मैन्युअल नहीं जोड़ा जा सकता।'
+              : 'This number (${existingMatch.name}) already exists in your Google / Phone contacts.',
+          context,
+        );
+        return;
+      }
     }
 
     setModalState(() {
@@ -498,22 +503,24 @@ class _AddNetworkSearchScreenState
       }
 
       final contactState = ref.read(getMatchContactProvider(_searchQuery));
-      final existingApiContacts =
-          (contactState.asData?.value.data?.contacts ?? [])
-              .map(
-                (c) => User(
-                  id: c.user?.userId,
-                  name: (c.user?.name != null && c.user!.name!.isNotEmpty)
-                      ? c.user!.name
-                      : (c.contactName ?? 'Unknown User'),
-                  profileImage: c.user?.profileImage?.toString(),
-                  requestStatus: c.connectionStatus,
-                  phone: c.matchedPhone,
-                ),
-              )
-              .toList();
-      final existingApiInvites =
-          contactState.asData?.value.data?.inviteList ?? [];
+      final existingApiContacts = _hasSyncedContactsInVisit
+          ? (contactState.asData?.value.data?.contacts ?? [])
+                .map(
+                  (c) => User(
+                    id: c.user?.userId,
+                    name: (c.user?.name != null && c.user!.name!.isNotEmpty)
+                        ? c.user!.name
+                        : (c.contactName ?? 'Unknown User'),
+                    profileImage: c.user?.profileImage?.toString(),
+                    requestStatus: c.connectionStatus,
+                    phone: c.matchedPhone,
+                  ),
+                )
+                .toList()
+          : <User>[];
+      final existingApiInvites = _hasSyncedContactsInVisit
+          ? (contactState.asData?.value.data?.inviteList ?? [])
+          : <mcr.InviteItem>[];
 
       final currentUsers = List<User>.from(
         _matchedContactsUsers ?? existingApiContacts,
@@ -1309,7 +1316,7 @@ class _AddNetworkSearchScreenState
       builder: (modalCtx) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            if (!startedDeviceLoad) {
+            if (!startedDeviceLoad && _hasSyncedContactsInVisit) {
               startedDeviceLoad = true;
               _loadDeviceContactsForCheck().then((loaded) {
                 if (!modalCtx.mounted) return;

@@ -354,7 +354,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Container(
                         width: 96.r,
                         height: 96.r,
-                        padding: EdgeInsets.all(16.r),
+                        padding: EdgeInsets.all(4.r),
                         decoration: const BoxDecoration(
                           color: Colors.white,
                           shape: BoxShape.circle,
@@ -1181,47 +1181,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           style: TextStyle(
                             color: const Color(0xFFD4AF37),
                             fontWeight: FontWeight.bold,
-                            fontSize: 15.5.sp,
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: 12.h),
-                      Text(
-                        'OR',
-                        style: TextStyle(color: Colors.white, fontSize: 13.sp),
-                      ),
-                      SizedBox(height: 12.h),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: Size.fromHeight(52.h),
-                          side: const BorderSide(color: Colors.white24),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14.r),
-                          ),
-                        ),
-                        onPressed: (isLoading || isGoogleLoading)
-                            ? null
-                            : _handleGoogleSignIn,
-                        icon: isGoogleLoading
-                            ? SizedBox(
-                                width: 22.sp,
-                                height: 22.sp,
-                                child: CircularProgressIndicator(
-                                  color: const Color(0xFFD4AF37),
-                                  strokeWidth: 2.w,
-                                ),
-                              )
-                            : Icon(
-                                Icons.g_mobiledata,
-                                size: 32.sp,
-                                color: Colors.white,
-                              ),
-                        label: Text(
-                          isGoogleLoading
-                              ? 'Signing in...'
-                              : 'Continue with Google',
-                          style: TextStyle(
-                            color: Colors.white,
                             fontSize: 15.5.sp,
                           ),
                         ),

@@ -16,11 +16,12 @@ import 'package:track_loved/DrawerScreen/PostBusinessOpportunitiesScreen.dart';
 import 'package:track_loved/DrawerScreen/PostJobOpprtunities.dart';
 import 'package:track_loved/DrawerScreen/SearchLovedOnseScreen.dart';
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
+import 'package:track_loved/HomeScreen/provider/getNotificationListProvider.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/SettingScreen.dart';
+import 'package:track_loved/complanyProfile/companyProfileScreen.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
-import 'package:track_loved/core/Utils/RoleSwitchHelper.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
 
@@ -135,15 +136,17 @@ class AppDrawer extends ConsumerWidget {
                 padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 8.h),
               ),
               onPressed: () {
+                final nav = navigatorKey.currentState ?? Navigator.of(context);
                 Navigator.pop(dialogContext);
                 Navigator.pop(context);
-                RoleSwitchHelper.switchAccountRole(
-                  context: navigatorKey.currentContext ?? context,
-                  ref: ref,
-                  targetRole: 'company',
-                  fromOpportunityPopup: true,
-                  isJobPosting: isJobPosting,
-                  isHindi: isHindi,
+                // Keep personal user token active until user actually submits/pays.
+                nav.push(
+                  CupertinoPageRoute(
+                    builder: (_) => CompanyProfileScreen(
+                      fromUserOpportunityPopup: true,
+                      isJobPosting: isJobPosting,
+                    ),
+                  ),
                 );
               },
               child: Text(
@@ -508,7 +511,8 @@ class AppDrawer extends ConsumerWidget {
   }
 }
 
-class AppBarScreen extends StatefulWidget implements PreferredSizeWidget {
+class AppBarScreen extends ConsumerStatefulWidget
+    implements PreferredSizeWidget {
   final String titleEn;
   final String titleHi;
   final bool isHindi;
@@ -527,15 +531,41 @@ class AppBarScreen extends StatefulWidget implements PreferredSizeWidget {
   });
 
   @override
-  State<AppBarScreen> createState() => _AppBarScreenState();
+  ConsumerState<AppBarScreen> createState() => _AppBarScreenState();
 
   @override
   Size get preferredSize => Size.fromHeight(56.h);
 }
 
-class _AppBarScreenState extends State<AppBarScreen> {
+class _AppBarScreenState extends ConsumerState<AppBarScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        (ModalRoute.of(context)?.isCurrent ?? false)) {
+      FcmNotificationService.notifyNotificationsRefresh();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final notificationModel = ref.watch(getNotificationProvider).asData?.value;
+    final unreadNotificationCount =
+        notificationModel?.unreadCount ??
+        (notificationModel?.data?.where((e) => e.isRead != true).length ?? 0);
     return AppBar(
       backgroundColor: const Color(0xFF0B4F4A),
       elevation: 0,
@@ -595,10 +625,46 @@ class _AppBarScreenState extends State<AppBarScreen> {
 
         // Notification Badge Icon
         IconButton(
-          icon: Icon(
-            Icons.notifications_none,
-            color: Colors.white,
-            size: 24.sp,
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Icon(
+                Icons.notifications_none,
+                color: Colors.white,
+                size: 24.sp,
+              ),
+              if (unreadNotificationCount > 0)
+                Positioned(
+                  right: -5,
+                  top: -5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 15,
+                      minHeight: 15,
+                    ),
+                    child: Center(
+                      child: Text(
+                        unreadNotificationCount > 99
+                            ? '99+'
+                            : '$unreadNotificationCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           onPressed: () {
             if (widget.onNotificationPressed != null) {

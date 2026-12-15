@@ -135,7 +135,37 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
             }
           }
         });
+        if (newMsg.senderId == widget.receiverId) {
+          _socketService?.markMessagesRead();
+        }
         _scrollToBottom();
+      },
+      onMessagesRead: (messageIds, readerId) {
+        if (!mounted) return;
+        if (readerId != null &&
+            readerId.isNotEmpty &&
+            readerId != widget.receiverId) {
+          return;
+        }
+        final idSet = messageIds.toSet();
+        setState(() {
+          for (var i = 0; i < _messages.length; i++) {
+            final m = _messages[i];
+            final isOurMsg = m.senderId == _currentUserId;
+            final matchesId =
+                idSet.isEmpty || (m.id != null && idSet.contains(m.id));
+            if (isOurMsg && matchesId && m.isRead != true) {
+              _messages[i] = SocketChatMessage(
+                id: m.id,
+                senderId: m.senderId,
+                receiverId: m.receiverId,
+                text: m.text,
+                isRead: true,
+                createdAt: m.createdAt,
+              );
+            }
+          }
+        });
       },
       onChatLocked: (reason) {
         if (!mounted) return;
