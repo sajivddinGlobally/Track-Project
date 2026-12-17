@@ -684,4 +684,5 @@ class _AppBarScreenState extends ConsumerState<AppBarScreen>
       ],
     );
   }
+
 }

@@ -23,6 +23,7 @@ import 'package:track_loved/core/Data/ResponseModel/ChildApprovalsResModel.dart'
 import 'package:track_loved/core/Data/ResponseModel/getDashboardModel.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
+import 'package:track_loved/core/Utils/SosSessionStore.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 import '../core/Data/BodyModel/TriggerSosBodyModel.dart';
@@ -47,10 +48,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   static const Duration _minInterval = Duration(seconds: 3);
   static const Duration _heartbeatInterval = Duration(minutes: 1);
   // After an SOS, live location is also pushed to the SOS session
-  // (/sos/update-location) until the server ends it or this window passes.
-  static const Duration _sosTrackingWindow = Duration(hours: 2);
-  static const String _kActiveSosId = 'active_sos_id';
-  static const String _kActiveSosStartedAt = 'active_sos_started_at';
+  // (/sos/update-location); see SosSessionStore.
   bool _askedAlwaysPermission = false;
   bool _isStarting = false;
   Position? _lastSent;
@@ -86,6 +84,14 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     FcmNotificationService.childApprovalRefreshNotifier.addListener(
       _onChildApprovalRefresh,
     );
+    SosSessionStore.sosStartedNotifier.addListener(_onSosStarted);
+  }
+
+  /// An SOS was triggered (from any screen). Make sure the location stream
+  /// runs so each new position also reaches the SOS session.
+  void _onSosStarted() {
+    if (!mounted) return;
+    if (_locationSub == null) _startLocationUpdates();
   }
 
   void _onFcmDashboardRefresh() {
@@ -412,43 +418,10 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     }
   }
 
-  bool _isSosActive() {
-    if (!Hive.isBoxOpen('userdata')) return false;
-    final box = Hive.box('userdata');
-    final startedAt = DateTime.tryParse(
-      box.get(_kActiveSosStartedAt)?.toString() ?? '',
-    );
-    if (startedAt == null) return false;
-    if (DateTime.now().difference(startedAt) > _sosTrackingWindow) {
-      _clearActiveSos();
-      return false;
-    }
-    return true;
-  }
-
-  Future<void> _markSosActive(String? sosId) async {
-    final box = Hive.isBoxOpen('userdata')
-        ? Hive.box('userdata')
-        : await SecureHiveHelper.openUserDataBox();
-    await box.put(_kActiveSosStartedAt, DateTime.now().toIso8601String());
-    if (sosId != null && sosId.isNotEmpty) {
-      await box.put(_kActiveSosId, sosId);
-    } else {
-      await box.delete(_kActiveSosId);
-    }
-  }
-
-  void _clearActiveSos() {
-    if (!Hive.isBoxOpen('userdata')) return;
-    final box = Hive.box('userdata');
-    box.delete(_kActiveSosId);
-    box.delete(_kActiveSosStartedAt);
-  }
-
   /// Pushes the position to the active SOS session so the people who got
   /// the alert keep seeing live movement, not just the trigger point.
   Future<void> _sendSosLocation(double latitude, double longitude) async {
-    if (!_isSosActive()) return;
+    if (!SosSessionStore.isActive()) return;
     try {
       await ref
           .read(authServiceProvider)
@@ -464,7 +437,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
           status < 500 &&
           status != 401 &&
           status != 429) {
-        _clearActiveSos();
+        SosSessionStore.clear();
       }
     } catch (e) {
       log('[SOS Location] update FAILED: $e');
@@ -519,6 +492,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     FcmNotificationService.childApprovalRefreshNotifier.removeListener(
       _onChildApprovalRefresh,
     );
+    SosSessionStore.sosStartedNotifier.removeListener(_onSosStarted);
     _ageOutSocket?.disconnect();
     _ageOutSocket?.dispose();
     _ageOutSocket = null;
@@ -2167,7 +2141,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
 
       if (response.success == true) {
         // Without this the SOS keeps only the trigger-time location.
-        await _markSosActive(response.data?.sosId);
+        await SosSessionStore.markActive(response.data?.sosId);
       }
 
       if (!mounted) return;

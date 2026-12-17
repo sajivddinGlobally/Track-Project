@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:track_loved/core/Utils/SosSessionStore.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/HomeScreen/NotificationScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
@@ -255,6 +256,12 @@ class _NetworkLocationPermissionsScreenState
       );
 
       final response = await ref.read(authServiceProvider).triggerSosData(body);
+
+      if (response.success == true) {
+        // Keep sending live location to the SOS session after the alert;
+        // without this, receivers only ever see the trigger-time location.
+        await SosSessionStore.markActive(response.data?.sosId);
+      }
 
       if (!mounted) return;
 

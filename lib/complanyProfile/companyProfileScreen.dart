@@ -20,6 +20,7 @@ import 'package:track_loved/core/Data/BodyModel/BusinessVerifyGstBodyModel.dart'
 import 'package:track_loved/core/Data/BodyModel/BusinessVerifyPanBodyModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/BusinessProfileResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getBusinnesProfileModel.dart';
+import 'package:track_loved/core/Utils/PlayBillingService.dart';
 import 'package:track_loved/core/Utils/RoleSwitchHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -142,6 +143,9 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
   late Razorpay _razorpay;
   String? _currentOrderId;
   BusinessProfileBodyModel? _pendingProfileBody;
+  // From Google Play's payment choice screen when the user picks Razorpay;
+  // sent with the Razorpay verification so the server can report it.
+  String? _externalTransactionToken;
   static const List<String> _indianStates = [
     'Andaman and Nicobar Islands',
     'Andhra Pradesh',
@@ -1141,7 +1145,112 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
     }
   }
 
+  /// On Android with Play Billing on, Google first asks the user to pick
+  /// Google Play or Razorpay. Otherwise (iOS, or Play Billing still off)
+  /// Razorpay opens directly, as before.
   Future<void> _startCompanyProfilePayment() async {
+    _externalTransactionToken = null;
+    if (!PlayBillingService.isActive) {
+      await _startRazorpayCheckout();
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+    final outcome = await PlayBillingService.instance.buy(
+      PlayBillingService.companyProfileProductId,
+    );
+    if (!mounted) return;
+
+    switch (outcome) {
+      case PlayBillingPurchased():
+        await _verifyGooglePlayPurchaseAndResubmitProfile(outcome);
+      case PlayBillingAlternativeChosen():
+        _externalTransactionToken = outcome.externalTransactionToken;
+        await _startRazorpayCheckout();
+      case PlayBillingPending():
+        setState(() => _isLoading = false);
+        showErrorSnackBar(
+          _isHindi
+              ? 'भुगतान अभी प्रोसेस हो रहा है। पूरा होने के बाद फिर से सबमिट दबाएं।'
+              : 'Payment is still processing. Once it completes, tap Submit again.',
+          context,
+        );
+      case PlayBillingCancelled():
+        setState(() => _isLoading = false);
+        showErrorSnackBar(
+          _isHindi ? 'भुगतान रद्द किया गया।' : 'Payment cancelled.',
+          context,
+        );
+      case PlayBillingFailed():
+        log('[Payment] Google Play billing failed: ${outcome.message}');
+        setState(() => _isLoading = false);
+        showErrorSnackBar(
+          _isHindi
+              ? 'भुगतान शुरू नहीं हो सका: ${outcome.message}'
+              : 'Could not start payment: ${outcome.message}',
+          context,
+        );
+    }
+  }
+
+  Future<void> _verifyGooglePlayPurchaseAndResubmitProfile(
+    PlayBillingPurchased purchase,
+  ) async {
+    setState(() {
+      _isLoading = true;
+    });
+    try {
+      final verifyRes = await ref
+          .read(authServiceProvider)
+          .verifyGooglePlayPurchase(
+            productId: purchase.productId,
+            purchaseToken: purchase.purchaseToken,
+            orderId: purchase.orderId,
+          );
+      if (verifyRes.isCompanyPaymentCompleted != true) {
+        throw Exception(verifyRes.message ?? 'Payment verification failed');
+      }
+      await PlayBillingService.instance.consume(purchase.purchase);
+      await _onCompanyPaymentVerified();
+    } catch (e) {
+      // The purchase stays unconsumed, so tapping Submit again retries the
+      // verification without charging the user twice.
+      log('[Payment] Google Play verification failed: $e');
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+        showErrorSnackBar(
+          _isHindi
+              ? 'भुगतान की पुष्टि नहीं हो सकी। कृपया फिर से सबमिट दबाएं।'
+              : 'Could not confirm the payment. Please tap Submit again.',
+          context,
+        );
+      }
+    }
+  }
+
+  /// Marks the company as paid, then runs GST/PAN checks and submits the
+  /// profile that was waiting for payment.
+  Future<void> _onCompanyPaymentVerified() async {
+    final box = Hive.box('userdata');
+    await box.put('isCompanyPaymentCompleted', true);
+    await box.put('isPaymentPending', false);
+
+    // Step 2 (verify-gst -> verify-pan) & Step 3 (POST/PATCH profile)
+    if (_pendingProfileBody != null) {
+      await _verifyGstAndPanAndSubmitProfile(_pendingProfileBody!);
+    }
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _startRazorpayCheckout() async {
     setState(() {
       _isLoading = true;
     });
@@ -1252,23 +1361,13 @@ class _CompanyProfileScreenState extends ConsumerState<CompanyProfileScreen> {
         razorpayOrderId: orderId,
         razorpayPaymentId: paymentId,
         razorpaySignature: signature,
+        externalTransactionToken: _externalTransactionToken,
       );
 
       if (verifyRes.isCompanyPaymentCompleted == true ||
           verifyRes.success == true) {
-        final box = Hive.box('userdata');
-        await box.put('isCompanyPaymentCompleted', true);
-        await box.put('isPaymentPending', false);
-
-        // Step 2 (verify-gst -> verify-pan) & Step 3 (POST/PATCH profile)
-        if (_pendingProfileBody != null) {
-          await _verifyGstAndPanAndSubmitProfile(_pendingProfileBody!);
-        }
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-          });
-        }
+        _externalTransactionToken = null;
+        await _onCompanyPaymentVerified();
       } else {
         throw Exception(verifyRes.message ?? 'Payment verification failed');
       }

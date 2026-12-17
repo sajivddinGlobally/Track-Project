@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:track_loved/core/Utils/SosSessionStore.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/ResponseModel/LocationSharingReceivedResModel.dart';
@@ -305,6 +306,12 @@ class _SearchLovedOnesScreenState extends ConsumerState<SearchLovedOnesScreen> {
       );
 
       final response = await ref.read(authServiceProvider).triggerSosData(body);
+
+      if (response.success == true) {
+        // Keep sending live location to the SOS session after the alert;
+        // without this, receivers only ever see the trigger-time location.
+        await SosSessionStore.markActive(response.data?.sosId);
+      }
 
       if (!mounted) return;
 

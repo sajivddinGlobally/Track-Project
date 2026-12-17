@@ -691,16 +691,36 @@ class FcmNotificationService {
     } else if (type == 'sos_alert' ||
         screen == 'livelocation' ||
         screen == 'sos') {
-      final userId =
-          data['senderId']?.toString() ?? data['userId']?.toString() ?? '';
+      // The map must follow the person who raised the SOS. Never use our
+      // own id here: then the map would poll and show the receiver's own
+      // location instead of the sender's.
+      final myId = Hive.isBoxOpen(SecureHiveHelper.boxName)
+          ? Hive.box(SecureHiveHelper.boxName).get('id')?.toString().trim()
+          : null;
+      String? userId;
+      for (final key in const ['senderId', 'userId']) {
+        final value = data[key]?.toString().trim() ?? '';
+        if (value.isNotEmpty && value != 'null' && value != myId) {
+          userId = value;
+          break;
+        }
+      }
+      log('[FCM] SOS tap: payload=$data -> tracking userId=$userId');
       final name =
           data['senderName']?.toString() ??
           data['name']?.toString() ??
           'Emergency Alert';
+      // Trigger-point location from the payload (if sent) until the first
+      // live update arrives.
+      final lat = double.tryParse(data['latitude']?.toString() ?? '');
+      final lng = double.tryParse(data['longitude']?.toString() ?? '');
       final user = LocationSharingUser(
         userId: userId,
         name: name,
         access: true,
+        location: (lat != null && lng != null)
+            ? UserLocation(type: 'Point', coordinates: [lng, lat])
+            : null,
       );
       nav.push(
         MaterialPageRoute(builder: (_) => LiveLocationMapScreen(user: user)),

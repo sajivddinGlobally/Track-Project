@@ -1021,6 +1021,7 @@ class Authservice {
     required String razorpayOrderId,
     required String razorpayPaymentId,
     required String razorpaySignature,
+    String? externalTransactionToken,
     String? token,
   }) async {
     try {
@@ -1028,6 +1029,7 @@ class Authservice {
         razorpayOrderId: razorpayOrderId,
         razorpayPaymentId: razorpayPaymentId,
         razorpaySignature: razorpaySignature,
+        externalTransactionToken: externalTransactionToken,
       );
       if (token != null && token.isNotEmpty) {
         final client = dio ?? Dio();
@@ -1054,6 +1056,32 @@ class Authservice {
     } catch (e) {
       rethrow;
     }
+  }
+
+  /// POST /api/v1/payment/google-play/verify
+  /// Sends a Google Play purchase to the server, which checks it with the
+  /// Google Play Developer API and marks the company payment as done.
+  Future<VerifyPaymentResModel> verifyGooglePlayPurchase({
+    required String productId,
+    required String purchaseToken,
+    String? orderId,
+  }) async {
+    final client = dio ?? Dio();
+    final baseUrl = client.options.baseUrl.isNotEmpty
+        ? client.options.baseUrl
+        : "https://api.tracklovedones.com";
+    final response = await client.post(
+      "$baseUrl/api/v1/payment/google-play/verify",
+      data: {
+        "product_id": productId,
+        "purchase_token": purchaseToken,
+        if (orderId != null && orderId.isNotEmpty) "order_id": orderId,
+      },
+    );
+    final data = response.data;
+    return VerifyPaymentResModel.fromJson(
+      data is Map<String, dynamic> ? data : <String, dynamic>{},
+    );
   }
 
   Future<GetNotificationListModel> getNotificationListData({
