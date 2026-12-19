@@ -541,8 +541,9 @@ class LegalAwarenessApp extends ConsumerStatefulWidget {
 class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
   bool _isHindi = false;
   String _searchQuery = '';
+  String _selectedAct = 'All'; // 'All', or normalized item.act
   String _selectedSection =
-      'All'; // 'All', 'Section A', 'Section B', 'Section C'
+      'All'; // 'All', 'BNS', 'Section A', etc.
   String _selectedState =
       'All'; // 'All', 'Central', 'Delhi', 'Uttar Pradesh', etc.
   String _selectedType = 'All'; // 'All', 'pdf', 'video'
@@ -561,6 +562,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
 
   void _clearAllFilters() {
     setState(() {
+      _selectedAct = 'All';
       _selectedSection = 'All';
       _selectedState = 'All';
       _selectedType = 'All';
@@ -652,26 +654,65 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
     'Karnataka',
   ];
 
-  /// Section shown on a card: `section`, falling back to `category`.
-  static String _sectionOf(LawContentItem item) {
-    final sec = item.section?.trim() ?? '';
-    return sec.isNotEmpty ? sec : (item.category?.trim() ?? '');
+  static String _normalizeWhitespace(String? value) =>
+      (value ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  static final RegExp _bnsPattern = RegExp(
+    r'\bbns\w*|bharatiya\s+nyaya\s+sanhita',
+    caseSensitive: false,
+  );
+
+  static bool _isBnsItem(LawContentItem item) {
+    return [
+      item.act,
+      item.section,
+      item.category,
+      item.lawModule,
+      item.title,
+    ].any((field) => field != null && _bnsPattern.hasMatch(field));
   }
 
-  /// Unique section names in the API data, for the Section dropdown.
-  /// "Section A/B/C..." come first, then any other admin-created sections.
-  List<String> _sectionNamesFrom(List<LawContentItem> items) {
+  /// Section shown on a card: `section`, falling back to `category`.
+  static String _sectionOf(LawContentItem item) {
+    final sec = _normalizeWhitespace(item.section);
+    return sec.isNotEmpty ? sec : _normalizeWhitespace(item.category);
+  }
+
+  /// Unique act names in the API data, for the Act dropdown.
+  List<String> _actNamesFrom(List<LawContentItem> items) {
     final byKey = <String, String>{};
+    for (final item in items) {
+      final act = _normalizeWhitespace(item.act);
+      if (act.isNotEmpty) byKey.putIfAbsent(act.toLowerCase(), () => act);
+    }
+    final names = byKey.values.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (_selectedAct != 'All' &&
+        !byKey.containsKey(_selectedAct.toLowerCase())) {
+      names.add(_selectedAct);
+    }
+    return names;
+  }
+
+  /// Unique section names in the API data, plus "BNS", for the Section dropdown.
+  /// "Section A/B/C..." and "BNS" come first, then other admin-created sections.
+  List<String> _sectionNamesFrom(List<LawContentItem> items) {
+    final byKey = <String, String>{'bns': 'BNS'};
     for (final item in items) {
       final name = _sectionOf(item);
       if (name.isNotEmpty) byKey.putIfAbsent(name.toLowerCase(), () => name);
     }
     final names = byKey.values.toList()
       ..sort((a, b) {
-        final aRank = a.toLowerCase().startsWith('section ') ? 0 : 1;
-        final bRank = b.toLowerCase().startsWith('section ') ? 0 : 1;
-        if (aRank != bRank) return aRank - bRank;
-        return a.toLowerCase().compareTo(b.toLowerCase());
+        int rank(String s) {
+          final lower = s.toLowerCase();
+          if (lower == 'bns') return 0;
+          if (lower.startsWith('section ')) return 1;
+          return 2;
+        }
+
+        final r = rank(a) - rank(b);
+        return r != 0 ? r : a.toLowerCase().compareTo(b.toLowerCase());
       });
     // Keep the current choice valid even if a refresh removed that section
     if (_selectedSection != 'All' &&
@@ -717,17 +758,29 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
   Widget build(BuildContext context) {
     final lawAsync = ref.watch(getLawProvider);
     final List<LawContentItem> allItems = lawAsync.value?.data ?? [];
+    final actNames = _actNamesFrom(allItems);
     final sectionNames = _sectionNamesFrom(allItems);
 
     // Filter dynamic admin uploads based on user selections
     final filteredItems = allItems.where((item) {
-      // 1. Section Filter (exact section chosen from the dropdown)
-      if (_selectedSection != 'All' &&
-          _sectionOf(item).toLowerCase() != _selectedSection.toLowerCase()) {
+      // 1. Act Filter (All Act, Income Tax Act 2025, BNS, etc.)
+      if (_selectedAct != 'All' &&
+          _normalizeWhitespace(item.act).toLowerCase() !=
+              _selectedAct.toLowerCase()) {
         return false;
       }
 
-      // 2. State Filter (Central, Delhi, Rajasthan, etc.)
+      // 2. Section Filter ("BNS" or exact section chosen from the dropdown)
+      if (_selectedSection != 'All') {
+        if (_selectedSection.toLowerCase() == 'bns') {
+          if (!_isBnsItem(item)) return false;
+        } else if (_sectionOf(item).toLowerCase() !=
+            _selectedSection.toLowerCase()) {
+          return false;
+        }
+      }
+
+      // 3. State Filter (Central, Delhi, Rajasthan, etc.)
       if (_selectedState != 'All') {
         final itemState = (item.state ?? 'Central').trim().toLowerCase();
         if (itemState != _selectedState.toLowerCase()) {
@@ -735,14 +788,14 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
         }
       }
 
-      // 3. Media Type Filter (PDF vs Video); "both" items appear in each
+      // 4. Media Type Filter (PDF vs Video); "both" items appear in each
       if (_selectedType == 'pdf' && !_hasPdf(item)) {
         return false;
       } else if (_selectedType == 'video' && !_hasVideo(item)) {
         return false;
       }
 
-      // 4. Search Filter
+      // 5. Search Filter
       if (_searchQuery.isNotEmpty && !_matchesSearch(item)) {
         return false;
       }
@@ -757,6 +810,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
     final remainingCount = filteredItems.length - shownCount;
 
     final hasActiveFilters =
+        _selectedAct != 'All' ||
         _selectedSection != 'All' ||
         _selectedState != 'All' ||
         _selectedType != 'All' ||
@@ -963,15 +1017,31 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
             ),
 
             // -------------------------------------------------------------
-            // SECTION FILTER: "All Act" chip + Section dropdown (from API data)
+            // ACT & SECTION FILTERS (from API data + BNS)
             // -------------------------------------------------------------
             Padding(
               padding: EdgeInsets.only(bottom: 6.h),
               child: Row(
                 children: [
-                  _buildAllActChip(),
+                  Expanded(
+                    child: _buildFilterDropdown(
+                      selectedValue: _selectedAct,
+                      options: actNames,
+                      allLabel: _isHindi ? 'सभी अधिनियम' : 'All Act',
+                      iconEmoji: '📚',
+                      onSelected: _selectAct,
+                    ),
+                  ),
                   SizedBox(width: 8.w),
-                  Expanded(child: _buildSectionDropdown(sectionNames)),
+                  Expanded(
+                    child: _buildFilterDropdown(
+                      selectedValue: _selectedSection,
+                      options: sectionNames,
+                      allLabel: _isHindi ? 'सभी खंड' : 'All Section',
+                      iconEmoji: '⚖️',
+                      onSelected: _selectSection,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1324,42 +1394,42 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
     );
   }
 
-  void _selectSection(String section) {
+  void _selectAct(String act) {
     setState(() {
-      _selectedSection = section;
+      _selectedAct = act;
+      // Clear a conflicting "BNS" section choice when picking a non-BNS act.
+      if (act != 'All' &&
+          _selectedSection.toLowerCase() == 'bns' &&
+          !_bnsPattern.hasMatch(act)) {
+        _selectedSection = 'All';
+      }
       _visibleCount = _pageSize;
     });
   }
 
-  /// "All Act" chip: clears the section filter (same as "All Section").
-  Widget _buildAllActChip() {
-    final isSelected = _selectedSection == 'All';
-    return FilterChip(
-      label: Text('📚 ${_isHindi ? 'सभी अधिनियम' : 'All Act'}'),
-      labelStyle: TextStyle(
-        color: isSelected ? const Color(0xFF002E29) : Colors.white,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-        fontSize: 11.sp,
-      ),
-      selected: isSelected,
-      selectedColor: const Color(0xFFD4AF37),
-      backgroundColor: const Color(0xFF0F3D38),
-      side: BorderSide(
-        color: isSelected
-            ? const Color(0xFFD4AF37)
-            : const Color(0xFFD4AF37).withValues(alpha: 0.35),
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
-      showCheckmark: false,
-      onSelected: (_) => _selectSection('All'),
-    );
+  void _selectSection(String section) {
+    setState(() {
+      _selectedSection = section;
+      // Clear a conflicting non-BNS act choice when picking "BNS" section.
+      if (section.toLowerCase() == 'bns' &&
+          _selectedAct != 'All' &&
+          !_bnsPattern.hasMatch(_selectedAct)) {
+        _selectedAct = 'All';
+      }
+      _visibleCount = _pageSize;
+    });
   }
 
-  /// Section dropdown: "All Section" on top, then every section in the data.
-  Widget _buildSectionDropdown(List<String> sectionNames) {
-    final isFiltered = _selectedSection != 'All';
-    final allLabel = _isHindi ? 'सभी खंड' : 'All Section';
-    final values = ['All', ...sectionNames];
+  /// Shared Act / Section filter dropdown with "All ..." on top.
+  Widget _buildFilterDropdown({
+    required String selectedValue,
+    required List<String> options,
+    required String allLabel,
+    required String iconEmoji,
+    required ValueChanged<String> onSelected,
+  }) {
+    final isFiltered = selectedValue != 'All';
+    final values = ['All', ...options];
     final closedTextColor = isFiltered ? const Color(0xFF002E29) : Colors.white;
 
     return Container(
@@ -1376,7 +1446,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: _selectedSection,
+          value: selectedValue,
           isExpanded: true,
           dropdownColor: const Color(0xFF0F3D38),
           borderRadius: BorderRadius.circular(12.r),
@@ -1388,12 +1458,12 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
                 : const Color(0xFFD4AF37),
             size: 20.sp,
           ),
-          // Closed state: single line with ellipsis for long section names
+          // Closed state: single line with ellipsis for long act/section names
           selectedItemBuilder: (context) => values.map((v) {
             return Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '⚖️ ${v == 'All' ? allLabel : v}',
+                '$iconEmoji ${v == 'All' ? allLabel : v}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -1405,7 +1475,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
             );
           }).toList(),
           items: values.map((v) {
-            final isSelected = v == _selectedSection;
+            final isSelected = v == selectedValue;
             return DropdownMenuItem<String>(
               value: v,
               child: Text(
@@ -1421,7 +1491,7 @@ class _LegalAwarenessAppState extends ConsumerState<LegalAwarenessApp> {
             );
           }).toList(),
           onChanged: (val) {
-            if (val != null) _selectSection(val);
+            if (val != null) onSelected(val);
           },
         ),
       ),

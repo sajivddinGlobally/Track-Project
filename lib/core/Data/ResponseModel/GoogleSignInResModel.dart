@@ -11,20 +11,15 @@ class GoogleSignInResModel {
   String? message;
   GoogleSignInData? data;
 
-  GoogleSignInResModel({
-    this.success,
-    this.message,
-    this.data,
-  });
+  GoogleSignInResModel({this.success, this.message, this.data});
 
   factory GoogleSignInResModel.fromJson(Map<String, dynamic> json) =>
       GoogleSignInResModel(
         success: json["success"],
         message: json["message"]?.toString(),
-        data:
-            json["data"] == null
-                ? null
-                : GoogleSignInData.fromJson(json["data"]),
+        data: json["data"] == null
+            ? null
+            : GoogleSignInData.fromJson(json["data"]),
       );
 
   Map<String, dynamic> toJson() => {
@@ -46,10 +41,7 @@ class GoogleSignInData {
         user: json["user"] == null ? null : GoogleUser.fromJson(json["user"]),
       );
 
-  Map<String, dynamic> toJson() => {
-    "token": token,
-    "user": user?.toJson(),
-  };
+  Map<String, dynamic> toJson() => {"token": token, "user": user?.toJson()};
 }
 
 class GoogleUser {
@@ -103,4 +95,3 @@ class GoogleUser {
     "requiresAdultReconsent": requiresAdultReconsent,
   };
 }
-

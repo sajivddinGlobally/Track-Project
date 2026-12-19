@@ -342,29 +342,29 @@ class _NetworkLocationPermissionsScreenState
       floatingActionButton: isCompany
           ? null
           : FloatingActionButton.extended(
-        onPressed: _isSosLoading ? null : _sendHelpAlertToMembers,
-        backgroundColor: Colors.red.shade700,
-        icon: _isSosLoading
-            ? SizedBox(
-                width: 20.w,
-                height: 20.w,
-                child: const CircularProgressIndicator(
-                  strokeWidth: 2,
+              onPressed: _isSosLoading ? null : _sendHelpAlertToMembers,
+              backgroundColor: Colors.red.shade700,
+              icon: _isSosLoading
+                  ? SizedBox(
+                      width: 20.w,
+                      height: 20.w,
+                      child: const CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Icon(Icons.sos, color: Colors.white, size: 22.sp),
+              label: Text(
+                _isSosLoading
+                    ? (_isHindi ? 'भेज रहे हैं...' : 'Sending...')
+                    : (_isHindi ? 'मदद चाहिए' : 'Need Help'),
+                style: TextStyle(
                   color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14.sp,
                 ),
-              )
-            : Icon(Icons.sos, color: Colors.white, size: 22.sp),
-        label: Text(
-          _isSosLoading
-              ? (_isHindi ? 'भेज रहे हैं...' : 'Sending...')
-              : (_isHindi ? 'मदद चाहिए' : 'Need Help'),
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: 14.sp,
-          ),
-        ),
-      ),
+              ),
+            ),
 
       body: RefreshIndicator(
         onRefresh: () async {
@@ -620,6 +620,80 @@ class _NetworkLocationPermissionsScreenState
     );
   }
 
+  Future<bool> _confirmLocationPermissionDialog(String friendName) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16.r),
+          ),
+          title: Row(
+            children: [
+              Icon(
+                Icons.location_on_outlined,
+                color: const Color(0xFF0B4F4A),
+                size: 24.sp,
+              ),
+              SizedBox(width: 8.w),
+              Expanded(
+                child: Text(
+                  _isHindi ? 'स्थान अनुमति दें?' : 'Share Location?',
+                  style: TextStyle(
+                    fontSize: 18.sp,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            _isHindi
+                ? 'क्या आप $friendName को अपनी लोकेशन देखने की अनुमति देना चाहते हैं?'
+                : 'Do you want to give $friendName permission to view your location?',
+            style: TextStyle(fontSize: 14.sp, color: Colors.black87),
+          ),
+          actionsPadding: EdgeInsets.symmetric(
+            horizontal: 16.w,
+            vertical: 12.h,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(
+                _isHindi ? 'नहीं' : 'No',
+                style: TextStyle(
+                  color: Colors.grey[700],
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0B4F4A),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8.r),
+                ),
+                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(
+                _isHindi ? 'हाँ, अनुमति दें' : 'Yes, Allow',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    return result == true;
+  }
+
   Widget _buildUserCard(FriendElement item) {
     final friend = item.friend;
     final friendId = friend?.id ?? '';
@@ -731,7 +805,9 @@ class _NetworkLocationPermissionsScreenState
                   activeTrackColor: const Color(0xFF0B4F4A),
                   inactiveThumbColor: Colors.white,
                   inactiveTrackColor: const Color(0xFFB0BEC5),
-                  trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+                  trackOutlineColor: WidgetStateProperty.all(
+                    Colors.transparent,
+                  ),
                   // Ignore taps while the previous request is running or pending parent approval.
                   onChanged:
                       (_updatingIds.contains(friend?.id) ||
@@ -740,6 +816,11 @@ class _NetworkLocationPermissionsScreenState
                       : (bool value) async {
                           final id = friend?.id;
                           if (id == null) return;
+                          if (value) {
+                            final confirmed =
+                                await _confirmLocationPermissionDialog(name);
+                            if (!confirmed || !mounted) return;
+                          }
                           final previous = item.sharingMyLocation ?? false;
                           final isChildAccount =
                               Hive.isBoxOpen('userdata') &&

@@ -85,6 +85,7 @@ class InviteItem {
 }
 
 class Contact {
+    String? phoneHash;
     String? contactName;
     String? contactPhone;
     String? matchedPhone;
@@ -93,6 +94,7 @@ class Contact {
     String? action;
 
     Contact({
+        this.phoneHash,
         this.contactName,
         this.contactPhone,
         this.matchedPhone,
@@ -102,6 +104,7 @@ class Contact {
     });
 
     factory Contact.fromJson(Map<String, dynamic> json) => Contact(
+        phoneHash: (json["phoneHash"] ?? json["phone_hash"])?.toString().toLowerCase(),
         contactName: json["contactName"],
         contactPhone: json["contactPhone"] ?? json["matchedPhone"],
         matchedPhone: json["matchedPhone"] ?? json["contactPhone"],
@@ -111,6 +114,7 @@ class Contact {
     );
 
     Map<String, dynamic> toJson() => {
+        if (phoneHash != null) "phoneHash": phoneHash,
         "contactName": contactName,
         if (contactPhone != null) "contactPhone": contactPhone,
         "matchedPhone": matchedPhone,

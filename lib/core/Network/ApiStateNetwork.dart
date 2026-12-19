@@ -172,6 +172,11 @@ abstract class ApiStateNetwork {
     @Body() MatchContactsBodyModel body,
   );
 
+  @POST("/api/v1/network/contacts/match-hashed")
+  Future<MatchContactsResModel> matchHashedContacts(
+    @Body() MatchHashedContactsBodyModel body,
+  );
+
   @POST("/api/v1/network/contacts/manual")
   Future<MatchContactsResModel> addManualContact(
     @Body() ManualContactBodyModel body,

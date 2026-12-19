@@ -214,7 +214,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String? _fieldSpecificAddressError(String? error, String field) {
     if (error == null || error.trim().isEmpty) return null;
     final lower = error.toLowerCase();
-    final mentionsPin = lower.contains('pincode') || lower.contains('pin code') || lower.contains('pin');
+    final mentionsPin =
+        lower.contains('pincode') ||
+        lower.contains('pin code') ||
+        lower.contains('pin');
     final mentionsCity = lower.contains('city') || lower.contains('district');
     final mentionsState = lower.contains('state');
 
@@ -233,8 +236,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         : _permanentAddressDebounce;
     timer?.cancel();
 
-    final city =
-        (isCurrent ? _cityController : _permanentCityController).text.trim();
+    final city = (isCurrent ? _cityController : _permanentCityController).text
+        .trim();
     final state =
         (isCurrent ? _selectedCurrentState : _selectedPermanentState)?.trim() ??
         '';
@@ -300,8 +303,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (!mounted) return;
 
       final latestCity =
-          (isCurrent ? _cityController : _permanentCityController).text
-              .trim();
+          (isCurrent ? _cityController : _permanentCityController).text.trim();
       final latestState =
           (isCurrent ? _selectedCurrentState : _selectedPermanentState)
               ?.trim() ??
@@ -309,9 +311,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       final latestPin =
           (isCurrent ? _pincodeController : _permanentPincodeController).text
               .trim();
-      if (latestCity != city ||
-          latestState != state ||
-          latestPin != pincode) {
+      if (latestCity != city || latestState != state || latestPin != pincode) {
         return;
       }
 
@@ -426,11 +426,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return apiRole == 'company';
     }
     if (Hive.isBoxOpen('userdata')) {
-      return Hive.box('userdata')
-              .get('role')
-              ?.toString()
-              .trim()
-              .toLowerCase() ==
+      return Hive.box(
+            'userdata',
+          ).get('role')?.toString().trim().toLowerCase() ==
           'company';
     }
     return false;
@@ -1286,7 +1284,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Text(
                     displayName,
                     style: const TextStyle(
-                      fontSize: 20,
+                      fontSize: 16,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
@@ -1296,7 +1294,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     const Icon(
                       Icons.verified,
                       color: Color(0xFFD4AF37),
-                      size: 18,
+                      size: 16,
                     ),
                   ],
                 ],
@@ -2616,8 +2614,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         phone: _mobileController.text.trim(),
         isVerified: _isMobileVerified,
         profileImage: profileImageUrl,
-        school:
-            (!_isCompanyRole() && _schoolController.text.trim().isNotEmpty)
+        school: (!_isCompanyRole() && _schoolController.text.trim().isNotEmpty)
             ? _schoolController.text.trim()
             : null,
         campusLocation:

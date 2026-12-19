@@ -328,6 +328,18 @@ class Authservice {
     }
   }
 
+  Future<MatchContactsResModel> matchHashedContactsData(
+    List<String> phoneHashes,
+  ) async {
+    try {
+      return await api.matchHashedContacts(
+        MatchHashedContactsBodyModel(phoneHashes: phoneHashes),
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   Future<MatchContactsResModel> addManualContactData(
     ManualContactBodyModel body,
   ) async {

@@ -12,6 +12,7 @@ import 'package:track_loved/LoginScreen/DpdpaPolicyDialog.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/LoginScreen/OtpVerifyScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
+import 'package:track_loved/core/Utils/ChildAgeHelper.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
@@ -154,21 +155,23 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
   }
 
   Future<void> _selectDob(BuildContext context) async {
-    final DateTime now = DateTime.now();
-    // Child under 18:
-    final DateTime initialDate = DateTime(now.year - 14, now.month, now.day);
-    final DateTime earliestDate = DateTime(
-      now.year - 18,
-      now.month,
-      now.day + 1,
-    );
+    // Child under 18 must be at least 14 years old (ages 14–17).
+    final DateTime maxDob = ChildAgeHelper.maxDobFor14Plus();
+    final DateTime earliestDate = ChildAgeHelper.earliestDobForUnder18();
+    final DateTime? existingDob = ChildAgeHelper.parseDob(_dobController.text);
+    final DateTime initialDate =
+        (existingDob != null &&
+            !existingDob.isBefore(earliestDate) &&
+            !existingDob.isAfter(maxDob))
+        ? existingDob
+        : maxDob;
 
     final DateTime? picked = await showDatePicker(
       context: context,
       initialDate: initialDate,
       firstDate: earliestDate,
-      lastDate: now,
-      helpText: "SELECT CHILD'S DATE OF BIRTH",
+      lastDate: maxDob,
+      helpText: "SELECT CHILD'S DOB (AGE 14–17)",
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -483,7 +486,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                             _buildAgeOption(
                               isAdultOption: false,
                               title: 'Under 18',
-                              subtitle: 'Parental consent needed',
+                              subtitle: 'Age 14–17 • Parental consent',
                               icon: Icons.child_care,
                             ),
                           ],
@@ -578,9 +581,7 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                           onTap: () => _selectDob(context),
                           validator: (value) {
                             if (_isChild) {
-                              if (value == null || value.trim().isEmpty) {
-                                return "Please select child's date of birth";
-                              }
+                              return ChildAgeHelper.validateChildDob(value);
                             }
                             return null;
                           },
@@ -804,6 +805,16 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                                       'Please select whether you are 18+ or under 18',
                                     );
                                     return;
+                                  }
+                                  if (_isChild) {
+                                    final dobError =
+                                        ChildAgeHelper.validateChildDob(
+                                          _dobController.text,
+                                        );
+                                    if (dobError != null) {
+                                      showErrorSnackBar(dobError);
+                                      return;
+                                    }
                                   }
                                   if (!_agreedToTerms) {
                                     showErrorSnackBar(
