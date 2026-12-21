@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
-import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
@@ -56,7 +55,6 @@ Dio createDio() {
               : await SecureHiveHelper.openUserDataBox();
 
           await box.delete("token");
-          await BackgroundLocationService.stop();
 
           if (!isLoveTrackToLogin) {
             isLoveTrackToLogin = true;

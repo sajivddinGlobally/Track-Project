@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 
 /// Remembers that this user triggered an SOS.
@@ -29,27 +28,13 @@ class SosSessionStore {
     final box = Hive.isBoxOpen(SecureHiveHelper.boxName)
         ? Hive.box(SecureHiveHelper.boxName)
         : await SecureHiveHelper.openUserDataBox();
-    final now = DateTime.now();
-    await box.put(_kActiveSosStartedAt, now.toIso8601String());
+    await box.put(_kActiveSosStartedAt, DateTime.now().toIso8601String());
     if (sosId != null && sosId.isNotEmpty) {
       await box.put(_kActiveSosId, sosId);
     } else {
       await box.delete(_kActiveSosId);
     }
-    await BackgroundLocationService.updateSosSession(
-      startedAtMs: now.millisecondsSinceEpoch,
-      windowMs: trackingWindow.inMilliseconds,
-    );
     sosStartedNotifier.value++;
-  }
-
-  static int activeStartedAtMs() {
-    if (!isActive()) return 0;
-    final box = Hive.box(SecureHiveHelper.boxName);
-    final startedAt = DateTime.tryParse(
-      box.get(_kActiveSosStartedAt)?.toString() ?? '',
-    );
-    return startedAt?.millisecondsSinceEpoch ?? 0;
   }
 
   static bool isActive() {
@@ -71,6 +56,5 @@ class SosSessionStore {
     final box = Hive.box(SecureHiveHelper.boxName);
     box.delete(_kActiveSosId);
     box.delete(_kActiveSosStartedAt);
-    BackgroundLocationService.updateSosSession(startedAtMs: 0);
   }
 }

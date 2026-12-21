@@ -14,7 +14,6 @@ import 'package:track_loved/MessageScreen/MessageScreen.dart';
 import 'package:track_loved/core/AuthService/AuthService.dart';
 import 'package:track_loved/core/Data/ResponseModel/LocationSharingReceivedResModel.dart';
 import 'package:track_loved/core/Network/ApiStateNetwork.dart';
-import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/ChildPendingApprovalHelper.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/key.dart';
@@ -615,7 +614,6 @@ class FcmNotificationService {
       log(
         '[FCM] Executing logout cleanup: deleting Firebase token & unsubscribing',
       );
-      await BackgroundLocationService.stop();
       await unsubscribeFromEmergencyTopic();
 
       // Invalidate the FCM token on Firebase servers so Firebase stops delivering pushes to this device

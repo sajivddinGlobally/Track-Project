@@ -80,9 +80,6 @@ class MainApplication : Application() {
                     setShowBadge(false)
                 }
                 notificationManager.createNotificationChannel(locationChannel)
-
-                // Native Persistent Background Location Service Channel
-                BackgroundLocationService.ensureNotificationChannel(context)
             }
         }
     }
