@@ -40,6 +40,7 @@ android {
             enableV4Signing = true
         }
     }
+    
 
     buildTypes {
         release {

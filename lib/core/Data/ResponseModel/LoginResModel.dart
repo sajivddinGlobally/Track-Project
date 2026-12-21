@@ -27,7 +27,8 @@ class LoginResModel {
   factory LoginResModel.fromJson(Map<String, dynamic> json) => LoginResModel(
     success: json["success"],
     isParentConsentPending: json["isParentConsentPending"],
-    requiresAdultReconsent: json["requiresAdultReconsent"] ??
+    requiresAdultReconsent:
+        json["requiresAdultReconsent"] ??
         json["data"]?["user"]?["requiresAdultReconsent"] ??
         json["user"]?["requiresAdultReconsent"],
     message: json["message"],

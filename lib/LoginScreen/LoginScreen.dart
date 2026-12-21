@@ -176,9 +176,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           return;
         }
         if (_selectedAccountType == 'user' && actualRole == 'child') {
-          showErrorSnackBar(
-            'This is a Child account. Please select Child.',
-          );
+          showErrorSnackBar('This is a Child account. Please select Child.');
           return;
         }
         if (_selectedAccountType == 'child' &&

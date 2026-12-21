@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,15 +11,13 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:track_loved/CustomScreen/CustomScreen.dart';
 import 'package:track_loved/DrawerScreen/AddNetworkScreen/Provider/AddNetoworkserachProvider.dart';
-import 'package:track_loved/DrawerScreen/AddNetworkScreen/Provider/getMatchContactProvider.dart';
 import 'package:track_loved/MessageScreen/MessageScreen.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
-import 'package:track_loved/core/Data/BodyModel/MatchContactsBodyModel.dart';
-import 'package:track_loved/core/Data/BodyModel/ManualContactBodyModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/AddNetworkSearchResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/MatchContactsResModel.dart'
     as mcr;
 import 'package:track_loved/core/Utils/ChildPendingApprovalHelper.dart';
+import 'package:track_loved/core/Utils/ContactHashHelper.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
@@ -53,10 +50,15 @@ class _AddNetworkSearchScreenState
   final Map<String, mcr.InviteItem> _invitedContactItems = {};
   static const _secureStorage = FlutterSecureStorage();
 
+  final Map<String, LocalContactEntry> _localContactsByHash = {};
+  final Map<String, LocalContactEntry> _manualContactsByHash = {};
+  List<User> _manualRegisteredUsers = [];
+  List<mcr.InviteItem> _manualInviteList = [];
   List<User>? _matchedContactsUsers;
   List<mcr.InviteItem>? _matchedInviteList;
   bool _isMatchedViewActive = false;
   bool _hasSyncedContactsInVisit = false;
+  bool _isRefreshingMatchedContacts = false;
 
   bool _selectMode = false;
   bool _isDeleting = false;
@@ -71,13 +73,15 @@ class _AddNetworkSearchScreenState
       _onChildApprovalResult,
     );
     _loadInvitedContacts();
+    _loadManualContactsState();
   }
 
   void _onChildApprovalResult() {
     if (!mounted) return;
     setState(() {});
     ref.invalidate(addNetworkSerachProvider);
-    ref.invalidate(getMatchContactProvider);
+    _refreshHashedMatchesFromLocal();
+    _refreshManualContactsFromLocal();
   }
 
   String _invitedKeyFor(String phone, String contactName) {
@@ -256,6 +260,215 @@ class _AddNetworkSearchScreenState
     return '';
   }
 
+  Future<String> _manualContactsStorageKey() async =>
+      'local_manual_contacts_${await _invitedUserSuffix()}';
+
+  Future<String> _manualMatchedCacheStorageKey() async =>
+      'local_manual_matched_users_${await _invitedUserSuffix()}';
+
+  Future<void> _loadManualContactsState() async {
+    try {
+      final suffix = await _invitedUserSuffix();
+      final manualKey = await _manualContactsStorageKey();
+      final manualMatchedKey = await _manualMatchedCacheStorageKey();
+      // Remove any legacy persisted phone/google cache so synced contacts
+      // remain visit-only and clear when leaving this screen.
+      await Future.wait([
+        _secureStorage.delete(key: 'local_hashed_contacts_$suffix'),
+        _secureStorage.delete(key: 'matched_hashed_users_$suffix'),
+      ]);
+
+      final results = await Future.wait([
+        _secureStorage.read(key: manualKey),
+        _secureStorage.read(key: manualMatchedKey),
+      ]);
+      final rawManual = results[0];
+      final rawMatched = results[1];
+
+      final loadedManual = <String, LocalContactEntry>{};
+      if (rawManual != null && rawManual.isNotEmpty) {
+        final decoded = jsonDecode(rawManual);
+        if (decoded is List) {
+          for (final entry in decoded) {
+            if (entry is Map) {
+              final item = LocalContactEntry.fromJson(
+                Map<String, dynamic>.from(entry),
+              );
+              if (item.hash.isNotEmpty && item.phone.isNotEmpty) {
+                loadedManual[item.hash] = item;
+              }
+            }
+          }
+        }
+      }
+
+      final loadedUsers = <User>[];
+      final matchedPhones = <String>{};
+      if (rawMatched != null && rawMatched.isNotEmpty) {
+        final decodedMatched = jsonDecode(rawMatched);
+        if (decodedMatched is List) {
+          for (final entry in decodedMatched) {
+            if (entry is Map) {
+              final map = Map<String, dynamic>.from(entry);
+              final user = User(
+                id: map['id']?.toString(),
+                name: map['name']?.toString(),
+                profileImage: map['profileImage']?.toString(),
+                requestStatus: map['requestStatus']?.toString(),
+                phone: map['phone']?.toString(),
+              );
+              loadedUsers.add(user);
+              if (user.id != null &&
+                  user.id!.isNotEmpty &&
+                  user.phone != null &&
+                  user.phone!.isNotEmpty) {
+                _phoneByUserId[user.id!] = user.phone!;
+              }
+              final clean = _normalizePhone(user.phone ?? '');
+              if (clean.isNotEmpty) matchedPhones.add(clean);
+            }
+          }
+        }
+      }
+
+      if (loadedManual.isEmpty && loadedUsers.isEmpty) return;
+
+      final loadedInvites = <mcr.InviteItem>[
+        for (final entry in loadedManual.values)
+          if (!matchedPhones.contains(entry.phone))
+            mcr.InviteItem(
+              contactName: entry.contactName,
+              phone: entry.phone,
+            ),
+      ];
+
+      if (!mounted) return;
+      setState(() {
+        _manualContactsByHash
+          ..clear()
+          ..addAll(loadedManual);
+        _manualRegisteredUsers = loadedUsers;
+        _manualInviteList = loadedInvites;
+      });
+    } catch (e) {
+      log('[AddNetwork] Error loading manual contacts: $e');
+    }
+  }
+
+  Future<void> _saveLocalContactsState() async {
+    try {
+      final manualKey = await _manualContactsStorageKey();
+      final manualMatchedKey = await _manualMatchedCacheStorageKey();
+      final matchedJson = _manualRegisteredUsers
+          .map(
+            (u) => {
+              'id': u.id,
+              'name': u.name,
+              'profileImage': u.profileImage,
+              'requestStatus': u.requestStatus,
+              'phone': u.phone ?? _phoneByUserId[u.id] ?? '',
+            },
+          )
+          .toList();
+      await Future.wait([
+        _secureStorage.write(
+          key: manualKey,
+          value: jsonEncode(
+            _manualContactsByHash.values.map((e) => e.toJson()).toList(),
+          ),
+        ),
+        _secureStorage.write(
+          key: manualMatchedKey,
+          value: jsonEncode(matchedJson),
+        ),
+      ]);
+    } catch (e) {
+      log('[AddNetwork] Error saving manual contacts: $e');
+    }
+  }
+
+  Future<void> _refreshManualContactsFromLocal() async {
+    if (_manualContactsByHash.isEmpty) return;
+    try {
+      final matchedFromApi = await _matchHashesInBatches(
+        _manualContactsByHash.keys.toList(),
+      );
+      if (!mounted) return;
+      final split = ContactHashHelper.splitHashedResults(
+        localByHash: _manualContactsByHash,
+        matchedFromApi: matchedFromApi,
+      );
+      for (final u in split.registeredUsers) {
+        if (u.id != null &&
+            u.id!.isNotEmpty &&
+            u.phone != null &&
+            u.phone!.isNotEmpty) {
+          _phoneByUserId[u.id!] = u.phone!;
+        }
+      }
+      setState(() {
+        _manualRegisteredUsers = split.registeredUsers;
+        _manualInviteList = split.inviteList;
+      });
+      await _saveLocalContactsState();
+    } catch (e) {
+      log('[AddNetwork] Refresh manual contacts error: $e');
+    }
+  }
+
+  Future<List<mcr.Contact>> _matchHashesInBatches(List<String> hashes) async {
+    const batchSize = 5000;
+    final authService = ref.read(authServiceProvider);
+    final matched = <mcr.Contact>[];
+    for (var i = 0; i < hashes.length; i += batchSize) {
+      final batch = hashes.sublist(
+        i,
+        i + batchSize > hashes.length ? hashes.length : i + batchSize,
+      );
+      final response = await authService.matchHashedContactsData(batch);
+      matched.addAll(response.data?.contacts ?? const <mcr.Contact>[]);
+    }
+    return matched;
+  }
+
+  Future<void> _refreshHashedMatchesFromLocal() async {
+    if (_localContactsByHash.isEmpty) return;
+    if (mounted) {
+      setState(() => _isRefreshingMatchedContacts = true);
+    }
+    try {
+      final matchedFromApi = await _matchHashesInBatches(
+        _localContactsByHash.keys.toList(),
+      );
+      if (!mounted) return;
+      final split = ContactHashHelper.splitHashedResults(
+        localByHash: _localContactsByHash,
+        matchedFromApi: matchedFromApi,
+      );
+      for (final u in split.registeredUsers) {
+        if (u.id != null &&
+            u.id!.isNotEmpty &&
+            u.phone != null &&
+            u.phone!.isNotEmpty) {
+          _phoneByUserId[u.id!] = u.phone!;
+        }
+      }
+      setState(() {
+        _matchedContactsUsers = split.registeredUsers;
+        _matchedInviteList = split.inviteList;
+        _hasSyncedContactsInVisit = true;
+      });
+      await _saveLocalContactsState();
+      if (!mounted) return;
+    } catch (e) {
+      log('[AddNetwork] Refresh hashed matches error: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshingMatchedContacts = false);
+      }
+    }
+  }
+
   Future<void> _handleMatchContacts({
     bool isGoogle = false,
     StateSetter? setModalState,
@@ -267,7 +480,7 @@ class _AddNetworkSearchScreenState
       });
     }
     try {
-      // 1. Request Contacts Permission
+      // 1. Request Contacts Permission (only after Agree & Proceed tap)
       final status = await Permission.contacts.request();
       if (!status.isGranted) {
         if (!mounted) return;
@@ -290,9 +503,11 @@ class _AddNetworkSearchScreenState
         properties: {fc.ContactProperty.name, fc.ContactProperty.phone},
       );
 
-      // 3. Process & Normalize Contacts
-      final List<ContactItem> contactItems = [];
-      final Set<String> seenPhones = {};
+      // 3. Normalize to 10-digit Indian numbers (^[6-9]\d{9}$) and hash locally
+      // Keep Phone/Google contacts strictly separate from manually added contacts.
+      final localByHash = <String, LocalContactEntry>{
+        ..._localContactsByHash,
+      };
 
       for (final contact in deviceContacts) {
         String name = contact.displayName?.trim() ?? '';
@@ -306,35 +521,18 @@ class _AddNetworkSearchScreenState
         }
 
         for (final phone in contact.phones) {
-          final String raw = phone.number.trim();
-          // Remove spaces, hyphens, brackets, dots
-          String cleaned = raw.replaceAll(RegExp(r'[\s\-\(\)\.]'), '');
-
-          // Normalize phone number (strip standard prefixes for 10-digit mobile numbers)
-          if (cleaned.startsWith('+91') && cleaned.length == 13) {
-            cleaned = cleaned.substring(3);
-          } else if (cleaned.startsWith('91') && cleaned.length == 12) {
-            cleaned = cleaned.substring(2);
-          } else if (cleaned.startsWith('0') && cleaned.length == 11) {
-            cleaned = cleaned.substring(1);
-          } else if (cleaned.length > 10) {
-            cleaned = cleaned.substring(cleaned.length - 10);
-          }
-
-          if (cleaned.length >= 10 && !seenPhones.contains(cleaned)) {
-            seenPhones.add(cleaned);
-            // Local SHA-256 Cryptographic Hash as per DPDPA Rule 1
-            final String phoneHash = sha256
-                .convert(utf8.encode(cleaned))
-                .toString();
-            contactItems.add(
-              ContactItem(name: name, phone: cleaned, phoneHash: phoneHash),
-            );
-          }
+          final clean = ContactHashHelper.normalizeIndianPhone(phone.number);
+          if (clean == null) continue;
+          final hash = ContactHashHelper.sha256Hex(clean);
+          localByHash.putIfAbsent(
+            hash,
+            () =>
+                LocalContactEntry(hash: hash, contactName: name, phone: clean),
+          );
         }
       }
 
-      if (contactItems.isEmpty) {
+      if (localByHash.isEmpty) {
         if (!mounted) return;
         if (setModalState != null && setLoading != null) {
           setModalState(() {
@@ -344,78 +542,49 @@ class _AddNetworkSearchScreenState
         showErrorSnackBar(
           _isHindi
               ? 'डिवाइस पर कोई मान्य संपर्क नंबर नहीं मिला।'
-              : 'No valid contact numbers found on device.',
+              : 'No valid Indian mobile contacts found on device.',
           context,
         );
         return;
       }
 
-      // 4. Send Dynamic Contact Matching Payload to API
-      // Send in small batches: one request with every contact is rejected
-      // by the server with 413 (Payload Too Large).
-      const batchSize = 200;
-      final authService = ref.read(authServiceProvider);
-      final contacts = <mcr.Contact>[];
-      final inviteList = <mcr.InviteItem>[];
-      for (var i = 0; i < contactItems.length; i += batchSize) {
-        final batch = contactItems.sublist(
-          i,
-          i + batchSize > contactItems.length
-              ? contactItems.length
-              : i + batchSize,
-        );
-        final response = await authService.matchContactsData(
-          MatchContactsBodyModel(
-            contacts: batch,
-            consentGrantedAffirmatively: true,
-            syncMechanism: isGoogle
-                ? "Google API OAuth2 / Local Address Book"
-                : "Local Address Book",
-            hashingProtocol: "SHA-256",
-          ),
-        );
-        contacts.addAll(response.data?.contacts ?? []);
-        inviteList.addAll(response.data?.inviteList ?? []);
-      }
+      // 4. Send ONLY phoneHashes array (max 5000 per request) to stateless endpoint
+      final matchedFromApi = await _matchHashesInBatches(
+        localByHash.keys.toList(),
+      );
 
       if (!mounted) return;
       if (setModalState != null) {
         Navigator.pop(context);
       }
 
-      for (final c in contacts) {
-        final uid = c.user?.userId;
-        final ph = c.matchedPhone;
-        if (uid != null && ph != null && ph.isNotEmpty) {
-          _phoneByUserId[uid] = ph;
+      // 5. Split locally into Already on App vs Invite
+      final split = ContactHashHelper.splitHashedResults(
+        localByHash: localByHash,
+        matchedFromApi: matchedFromApi,
+      );
+
+      for (final u in split.registeredUsers) {
+        if (u.id != null &&
+            u.id!.isNotEmpty &&
+            u.phone != null &&
+            u.phone!.isNotEmpty) {
+          _phoneByUserId[u.id!] = u.phone!;
         }
       }
 
-      final matchedUsers = contacts
-          .map(
-            (c) => User(
-              id: c.user?.userId,
-              name: (c.user?.name != null && c.user!.name!.isNotEmpty)
-                  ? c.user!.name
-                  : (c.contactName ?? 'Unknown User'),
-              profileImage: c.user?.profileImage?.toString(),
-              requestStatus: c.connectionStatus,
-              phone: c.matchedPhone,
-            ),
-          )
-          .toList();
-
       setState(() {
-        _matchedContactsUsers = matchedUsers;
-        _matchedInviteList = inviteList;
+        _localContactsByHash
+          ..clear()
+          ..addAll(localByHash);
+        _matchedContactsUsers = split.registeredUsers;
+        _matchedInviteList = split.inviteList;
         _isMatchedViewActive = true;
         _hasSyncedContactsInVisit = true;
       });
-      ref.invalidate(getMatchContactProvider);
 
-      if (!mounted) return;
-      if (matchedUsers.isNotEmpty || inviteList.isNotEmpty) {
-        final totalFound = matchedUsers.length + inviteList.length;
+      final totalFound = split.registeredUsers.length + split.inviteList.length;
+      if (totalFound > 0) {
         showSuccessSnackBar(
           _isHindi
               ? '$totalFound संपर्क लोड किए गए!'
@@ -452,12 +621,12 @@ class _AddNetworkSearchScreenState
     required StateSetter setModalState,
     required void Function(bool) setLoading,
   }) async {
-    final cleanPhone = _normalizePhone(phone);
-    if (cleanPhone.length != 10) {
+    final cleanPhone = ContactHashHelper.normalizeIndianPhone(phone);
+    if (cleanPhone == null) {
       showErrorSnackBar(
         _isHindi
-            ? 'कृपया 10 अंकों का मान्य मोबाइल नंबर दर्ज करें।'
-            : 'Please enter a valid 10-digit mobile number.',
+            ? 'कृपया 10 अंकों का मान्य भारतीय मोबाइल नंबर दर्ज करें।'
+            : 'Please enter a valid 10-digit Indian mobile number.',
         context,
       );
       return;
@@ -486,114 +655,82 @@ class _AddNetworkSearchScreenState
     });
 
     try {
+      final hash = ContactHashHelper.sha256Hex(cleanPhone);
+      final trimmedName = name.trim();
+      final localEntry = LocalContactEntry(
+        hash: hash,
+        contactName: trimmedName,
+        phone: cleanPhone,
+      );
+
       final authService = ref.read(authServiceProvider);
-      final response = await authService.addManualContactData(
-        ManualContactBodyModel(name: name.trim(), phone: cleanPhone),
-      );
+      final response = await authService.matchHashedContactsData([hash]);
+      final returnedContacts = response.data?.contacts ?? const <mcr.Contact>[];
 
-      final returnedContacts = response.data?.contacts ?? [];
-      final returnedInvites = response.data?.inviteList ?? [];
+      final currentUsers = List<User>.from(_manualRegisteredUsers);
+      final currentInvites = List<mcr.InviteItem>.from(_manualInviteList);
 
-      for (final c in returnedContacts) {
-        final uid = c.user?.userId;
-        final ph = c.matchedPhone;
-        if (uid != null && ph != null && ph.isNotEmpty) {
-          _phoneByUserId[uid] = ph;
-        }
-      }
+      _manualContactsByHash[hash] = localEntry;
 
-      final contactState = ref.read(getMatchContactProvider(_searchQuery));
-      final existingApiContacts = _hasSyncedContactsInVisit
-          ? (contactState.asData?.value.data?.contacts ?? [])
-                .map(
-                  (c) => User(
-                    id: c.user?.userId,
-                    name: (c.user?.name != null && c.user!.name!.isNotEmpty)
-                        ? c.user!.name
-                        : (c.contactName ?? 'Unknown User'),
-                    profileImage: c.user?.profileImage?.toString(),
-                    requestStatus: c.connectionStatus,
-                    phone: c.matchedPhone,
-                  ),
-                )
-                .toList()
-          : <User>[];
-      final existingApiInvites = _hasSyncedContactsInVisit
-          ? (contactState.asData?.value.data?.inviteList ?? [])
-          : <mcr.InviteItem>[];
-
-      final currentUsers = List<User>.from(
-        _matchedContactsUsers ?? existingApiContacts,
-      );
-      final currentInvites = List<mcr.InviteItem>.from(
-        _matchedInviteList ?? existingApiInvites,
-      );
-
-      for (final c in returnedContacts) {
-        final u = User(
-          id: c.user?.userId,
-          name: (c.user?.name != null && c.user!.name!.isNotEmpty)
-              ? c.user!.name
-              : (c.contactName ?? name.trim()),
-          profileImage: c.user?.profileImage?.toString(),
-          requestStatus: c.connectionStatus,
-          phone: c.matchedPhone ?? cleanPhone,
+      if (returnedContacts.isNotEmpty) {
+        final split = ContactHashHelper.splitHashedResults(
+          localByHash: {hash: localEntry},
+          matchedFromApi: returnedContacts,
         );
-        final idx = currentUsers.indexWhere(
-          (existing) =>
-              (existing.id != null && existing.id == u.id) ||
-              (_normalizePhone(
-                    existing.phone ?? _phoneByUserId[existing.id] ?? '',
-                  ) ==
-                  cleanPhone),
-        );
-        if (idx >= 0) {
-          currentUsers[idx] = u;
-        } else {
-          currentUsers.insert(0, u);
+        for (final u in split.registeredUsers) {
+          if (u.id != null && u.id!.isNotEmpty) {
+            _phoneByUserId[u.id!] = cleanPhone;
+          }
+          final idx = currentUsers.indexWhere(
+            (existing) =>
+                (existing.id != null && existing.id == u.id) ||
+                (_normalizePhone(
+                      existing.phone ?? _phoneByUserId[existing.id] ?? '',
+                    ) ==
+                    cleanPhone),
+          );
+          if (idx >= 0) {
+            currentUsers[idx] = u;
+          } else {
+            currentUsers.insert(0, u);
+          }
         }
-      }
-
-      for (final inv in returnedInvites) {
+        currentInvites.removeWhere(
+          (existing) => _normalizePhone(existing.phone ?? '') == cleanPhone,
+        );
+      } else {
         final idx = currentInvites.indexWhere(
           (existing) => _normalizePhone(existing.phone ?? '') == cleanPhone,
         );
-        if (idx >= 0) {
-          currentInvites[idx] = inv;
-        } else {
-          currentInvites.insert(0, inv);
-        }
-      }
-
-      if (returnedContacts.isEmpty && returnedInvites.isEmpty) {
-        final alreadyInInvites = currentInvites.any(
-          (existing) => _normalizePhone(existing.phone ?? '') == cleanPhone,
+        final invite = mcr.InviteItem(
+          contactName: trimmedName,
+          phone: cleanPhone,
         );
-        if (!alreadyInInvites) {
-          currentInvites.insert(
-            0,
-            mcr.InviteItem(contactName: name.trim(), phone: cleanPhone),
-          );
+        if (idx >= 0) {
+          currentInvites[idx] = invite;
+        } else {
+          currentInvites.insert(0, invite);
         }
       }
 
       if (!mounted) return;
       Navigator.pop(context);
 
+      // Show manually added contacts on the main screen (never inside Phone/Google Contacts).
       setState(() {
-        _matchedContactsUsers = currentUsers;
-        _matchedInviteList = currentInvites;
-        _isMatchedViewActive = true;
+        _manualRegisteredUsers = currentUsers;
+        _manualInviteList = currentInvites;
+        _isMatchedViewActive = false;
       });
-
-      ref.invalidate(getMatchContactProvider);
+      await _saveLocalContactsState();
+      if (!mounted) return;
 
       if (returnedContacts.isNotEmpty) {
         final found = returnedContacts.first;
         final displayName =
-            (found.user?.name != null && found.user!.name!.isNotEmpty)
-            ? found.user!.name
-            : (found.contactName ?? name.trim());
+            (found.user?.name != null && found.user!.name!.trim().isNotEmpty)
+            ? found.user!.name!.trim()
+            : trimmedName;
         showSuccessSnackBar(
           _isHindi
               ? '$displayName Track Loved पर मिल गए!'
@@ -603,8 +740,8 @@ class _AddNetworkSearchScreenState
       } else {
         showSuccessSnackBar(
           _isHindi
-              ? '$name को संपर्क सूची में सफलतापूर्वक जोड़ा गया!'
-              : '$name added to contact list successfully!',
+              ? '$trimmedName को संपर्क सूची में सफलतापूर्वक जोड़ा गया!'
+              : '$trimmedName added to contact list successfully!',
           context,
         );
       }
@@ -1239,36 +1376,26 @@ class _AddNetworkSearchScreenState
       }
     }
 
-    final contactState = ref.read(getMatchContactProvider(_searchQuery));
-    final apiData = contactState.asData?.value.data;
-    for (final c in apiData?.contacts ?? const <mcr.Contact>[]) {
-      final ph = _normalizePhone(c.matchedPhone ?? c.contactPhone ?? '');
-      final cName = (c.user?.name != null && c.user!.name!.isNotEmpty)
-          ? c.user!.name!
-          : (c.contactName ?? 'Contact');
-      if (ph.length == 10) {
-        addMatch(
-          _ExistingContactMatch(
-            name: cName,
-            phone: ph,
-            statusLabel: _isHindi ? 'सिंक किया संपर्क' : 'Synced Contact',
-            isFromSyncedBox: true,
-          ),
-        );
-      }
+    for (final entry in _localContactsByHash.values) {
+      addMatch(
+        _ExistingContactMatch(
+          name: entry.contactName,
+          phone: entry.phone,
+          statusLabel: _isHindi ? 'स्थानीय संपर्क' : 'Local Contact',
+          isFromSyncedBox: true,
+        ),
+      );
     }
-    for (final inv in apiData?.inviteList ?? const <mcr.InviteItem>[]) {
-      final ph = _normalizePhone(inv.phone ?? '');
-      if (ph.length == 10) {
-        addMatch(
-          _ExistingContactMatch(
-            name: inv.contactName ?? 'Contact',
-            phone: ph,
-            statusLabel: _isHindi ? 'आमंत्रण सूची' : 'Google Invite List',
-            isFromSyncedBox: true,
-          ),
-        );
-      }
+
+    for (final entry in _manualContactsByHash.values) {
+      addMatch(
+        _ExistingContactMatch(
+          name: entry.contactName,
+          phone: entry.phone,
+          statusLabel: _isHindi ? 'मैन्युअल संपर्क' : 'Manual Contact',
+          isFromSyncedBox: false,
+        ),
+      );
     }
 
     for (final d in deviceContacts) {
@@ -1295,10 +1422,7 @@ class _AddNetworkSearchScreenState
   ) {
     if (rawDigits.length < 4) return const [];
     final all = _collectKnownContacts(deviceContacts);
-    return all
-        .where((c) => c.phone.contains(rawDigits))
-        .take(3)
-        .toList();
+    return all.where((c) => c.phone.contains(rawDigits)).take(3).toList();
   }
 
   void _showCustomManualContactModal() {
@@ -1667,12 +1791,14 @@ class _AddNetworkSearchScreenState
                             child: Container(
                               padding: EdgeInsets.all(12.w),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFC5A038)
-                                    .withValues(alpha: 0.14),
+                                color: const Color(
+                                  0xFFC5A038,
+                                ).withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(12.r),
                                 border: Border.all(
-                                  color: const Color(0xFFC5A038)
-                                      .withValues(alpha: 0.7),
+                                  color: const Color(
+                                    0xFFC5A038,
+                                  ).withValues(alpha: 0.7),
                                 ),
                               ),
                               child: Row(
@@ -1733,8 +1859,9 @@ class _AddNetworkSearchScreenState
                               color: const Color(0xFF002420),
                               borderRadius: BorderRadius.circular(12.r),
                               border: Border.all(
-                                color: const Color(0xFF14B8A6)
-                                    .withValues(alpha: 0.4),
+                                color: const Color(
+                                  0xFF14B8A6,
+                                ).withValues(alpha: 0.4),
                               ),
                             ),
                             child: Column(
@@ -1968,33 +2095,9 @@ class _AddNetworkSearchScreenState
     final addNetworkState = !_isMatchedViewActive
         ? ref.watch(addNetworkSerachProvider(_effectiveQuery))
         : const AddNetworkSearchState(isLoading: true);
-    final contactState = ref.watch(getMatchContactProvider(_searchQuery));
 
-    final matchData = contactState.asData?.value.data;
-    final apiContacts = (matchData?.contacts ?? [])
-        .map(
-          (c) => User(
-            id: c.user?.userId,
-            name: (c.user?.name != null && c.user!.name!.isNotEmpty)
-                ? c.user!.name
-                : (c.contactName ?? 'Unknown User'),
-            profileImage: c.user?.profileImage?.toString(),
-            requestStatus: c.connectionStatus,
-            phone: c.matchedPhone ?? c.contactPhone,
-          ),
-        )
-        .toList();
-    final apiInviteList = matchData?.inviteList ?? [];
-    for (final c in matchData?.contacts ?? <mcr.Contact>[]) {
-      final uid = c.user?.userId;
-      final ph = c.matchedPhone ?? c.contactPhone;
-      if (uid != null && ph != null && ph.isNotEmpty) {
-        _phoneByUserId[uid] = ph;
-      }
-    }
-
-    final chipMatchedUsers = _matchedContactsUsers ?? apiContacts;
-    final chipInviteList = _matchedInviteList ?? apiInviteList;
+    final chipMatchedUsers = _matchedContactsUsers ?? const <User>[];
+    final chipInviteList = _matchedInviteList ?? const <mcr.InviteItem>[];
 
     final List<User> effectiveMatchedUsers;
     final List<mcr.InviteItem> effectiveInviteList;
@@ -2015,42 +2118,21 @@ class _AddNetworkSearchScreenState
         }
       }
 
-      if (_matchedContactsUsers != null) {
-        for (final u in _matchedContactsUsers!) {
-          addUserIfMatch(u);
-        }
-      }
-      for (final u in apiContacts) {
-        final key = (u.id != null && u.id!.isNotEmpty)
-            ? 'id:${u.id}'
-            : 'ph:${_normalizePhone(u.phone ?? '')}';
-        if (seenUserKeys.add(key)) {
-          combinedUsers.add(u);
-        }
+      for (final u in chipMatchedUsers) {
+        addUserIfMatch(u);
       }
       effectiveMatchedUsers = combinedUsers;
 
       final seenInvitePhones = <String>{};
       final combinedInvites = <mcr.InviteItem>[];
 
-      if (_matchedInviteList != null) {
-        for (final item in _matchedInviteList!) {
-          final name = (item.contactName ?? '').toLowerCase();
-          final phone = (item.phone ?? '').toLowerCase();
-          if (!name.contains(q) && !phone.contains(q)) continue;
-          final key = _normalizePhone(phone).isNotEmpty
-              ? _normalizePhone(phone)
-              : name;
-          if (seenInvitePhones.add(key)) {
-            combinedInvites.add(item);
-          }
-        }
-      }
-      for (final item in apiInviteList) {
-        final phone = item.phone ?? '';
+      for (final item in chipInviteList) {
+        final name = (item.contactName ?? '').toLowerCase();
+        final phone = (item.phone ?? '').toLowerCase();
+        if (!name.contains(q) && !phone.contains(q)) continue;
         final key = _normalizePhone(phone).isNotEmpty
             ? _normalizePhone(phone)
-            : (item.contactName ?? '').toLowerCase();
+            : name;
         if (seenInvitePhones.add(key)) {
           combinedInvites.add(item);
         }
@@ -2067,9 +2149,9 @@ class _AddNetworkSearchScreenState
     if (_activePincode.isEmpty && _invitedPhoneNumbers.isNotEmpty) {
       final seenPersistentKeys = <String>{};
       final registeredPhones = <String>{
-        for (final u in apiContacts)
-          if (_normalizePhone(u.phone ?? '').isNotEmpty)
-            _normalizePhone(u.phone ?? ''),
+        for (final u in chipMatchedUsers)
+          if (_normalizePhone(u.phone ?? _phoneByUserId[u.id] ?? '').isNotEmpty)
+            _normalizePhone(u.phone ?? _phoneByUserId[u.id] ?? ''),
       };
       final q = _searchQuery.toLowerCase();
 
@@ -2093,13 +2175,33 @@ class _AddNetworkSearchScreenState
       for (final item in effectiveInviteList) {
         addIfInvited(item);
       }
-      for (final item in apiInviteList) {
-        addIfInvited(item);
-      }
       for (final item in _invitedContactItems.values) {
         addIfInvited(item);
       }
     }
+
+    final qLower = _searchQuery.toLowerCase();
+    final List<User> manualUsers = [
+      for (final u in _manualRegisteredUsers)
+        if ((_activePincode.isEmpty ||
+                (u.pincode ?? '').isEmpty ||
+                (u.pincode ?? '').contains(_activePincode)) &&
+            (qLower.isEmpty ||
+                (u.name ?? '').toLowerCase().contains(qLower) ||
+                (u.phone ?? _phoneByUserId[u.id] ?? '')
+                    .toLowerCase()
+                    .contains(qLower)))
+          u,
+    ];
+    final List<mcr.InviteItem> manualInvites = _activePincode.isNotEmpty
+        ? const <mcr.InviteItem>[]
+        : [
+            for (final item in _manualInviteList)
+              if (qLower.isEmpty ||
+                  (item.contactName ?? '').toLowerCase().contains(qLower) ||
+                  (item.phone ?? '').toLowerCase().contains(qLower))
+                item,
+          ];
 
     return Scaffold(
       backgroundColor: const Color(0xFF002E29),
@@ -2366,10 +2468,12 @@ class _AddNetworkSearchScreenState
                       ? _buildMatchedContactsView(
                           effectiveMatchedUsers,
                           effectiveInviteList,
-                          isLoading: contactState.isLoading,
+                          isLoading: _isRefreshingMatchedContacts,
                         )
                       : addNetworkState.isLoading &&
                             addNetworkState.users.isEmpty &&
+                            manualUsers.isEmpty &&
+                            manualInvites.isEmpty &&
                             persistentInvitedInvites.isEmpty &&
                             !(_hasSyncedContactsInVisit &&
                                 _searchQuery.isNotEmpty)
@@ -2393,6 +2497,8 @@ class _AddNetworkSearchScreenState
                         )
                       : addNetworkState.errorMessage != null &&
                             addNetworkState.users.isEmpty &&
+                            manualUsers.isEmpty &&
+                            manualInvites.isEmpty &&
                             persistentInvitedInvites.isEmpty &&
                             !(_hasSyncedContactsInVisit &&
                                 _searchQuery.isNotEmpty)
@@ -2422,6 +2528,13 @@ class _AddNetworkSearchScreenState
                             final bool showBoxSearchContacts =
                                 _hasSyncedContactsInVisit &&
                                 _searchQuery.isNotEmpty;
+                            final manualInviteKeys = {
+                              for (final item in manualInvites)
+                                _invitedKeyFor(
+                                  item.phone ?? '',
+                                  item.contactName ?? '',
+                                ),
+                            };
                             final boxMatchedUsers = showBoxSearchContacts
                                 ? effectiveMatchedUsers
                                 : const <User>[];
@@ -2436,31 +2549,46 @@ class _AddNetworkSearchScreenState
                                 ),
                             };
                             final boxMatchedInvites = <mcr.InviteItem>[
-                              ...searchMatchedInvites,
-                              for (final item in persistentInvitedInvites)
-                                if (!searchInviteKeys.contains(
+                              for (final item in searchMatchedInvites)
+                                if (!manualInviteKeys.contains(
                                   _invitedKeyFor(
                                     item.phone ?? '',
                                     item.contactName ?? '',
                                   ),
                                 ))
                                   item,
+                              for (final item in persistentInvitedInvites)
+                                if (!manualInviteKeys.contains(
+                                      _invitedKeyFor(
+                                        item.phone ?? '',
+                                        item.contactName ?? '',
+                                      ),
+                                    ) &&
+                                    !searchInviteKeys.contains(
+                                      _invitedKeyFor(
+                                        item.phone ?? '',
+                                        item.contactName ?? '',
+                                      ),
+                                    ))
+                                  item,
                             ];
                             final matchedUserIds = {
+                              for (final u in manualUsers)
+                                if (u.id != null && u.id!.isNotEmpty) u.id!,
                               for (final u in boxMatchedUsers)
                                 if (u.id != null && u.id!.isNotEmpty) u.id!,
                             };
-                            final remainingGlobalMembers = showBoxSearchContacts
-                                ? filteredMembers
-                                      .where(
-                                        (m) =>
-                                            m.id == null ||
-                                            !matchedUserIds.contains(m.id),
-                                      )
-                                      .toList()
-                                : filteredMembers;
+                            final remainingGlobalMembers = filteredMembers
+                                .where(
+                                  (m) =>
+                                      m.id == null ||
+                                      !matchedUserIds.contains(m.id),
+                                )
+                                .toList();
 
                             final totalDisplayCount =
+                                manualUsers.length +
+                                manualInvites.length +
                                 boxMatchedUsers.length +
                                 boxMatchedInvites.length +
                                 remainingGlobalMembers.length;
@@ -2485,7 +2613,6 @@ class _AddNetworkSearchScreenState
                                         });
                                       }
                                       ref.invalidate(addNetworkSerachProvider);
-                                      ref.invalidate(getMatchContactProvider);
                                       await Future.wait([
                                         ref
                                             .read(
@@ -2494,18 +2621,15 @@ class _AddNetworkSearchScreenState
                                               ).notifier,
                                             )
                                             .refresh(),
-                                        ref.read(
-                                          getMatchContactProvider(
-                                            _searchQuery,
-                                          ).future,
-                                        ),
+                                        _refreshHashedMatchesFromLocal(),
+                                        _refreshManualContactsFromLocal(),
                                       ]);
                                     },
                                     child:
                                         totalDisplayCount == 0 &&
                                             !addNetworkState.isLoading &&
                                             !(showBoxSearchContacts &&
-                                                contactState.isLoading)
+                                                _isRefreshingMatchedContacts)
                                         ? LayoutBuilder(
                                             builder: (context, constraints) =>
                                                 SingleChildScrollView(
@@ -2564,15 +2688,66 @@ class _AddNetworkSearchScreenState
                                                     ? 1
                                                     : 0),
                                             itemBuilder: (context, index) {
-                                              if (index <
+                                              if (index < manualUsers.length) {
+                                                final u = manualUsers[index];
+                                                final cleanPhone =
+                                                    _normalizePhone(
+                                                      u.phone ??
+                                                          _phoneByUserId[u
+                                                              .id] ??
+                                                          '',
+                                                    );
+                                                return _buildMemberCard(
+                                                  u,
+                                                  isContactMatched: false,
+                                                  onDirectDelete:
+                                                      cleanPhone.isEmpty
+                                                      ? null
+                                                      : () =>
+                                                            _confirmAndDeleteSingleContact(
+                                                              phone: cleanPhone,
+                                                              contactName:
+                                                                  u.name ??
+                                                                  'User',
+                                                            ),
+                                                );
+                                              }
+                                              final manualInviteIdx =
+                                                  index - manualUsers.length;
+                                              if (manualInviteIdx <
+                                                  manualInvites.length) {
+                                                final inv =
+                                                    manualInvites[manualInviteIdx];
+                                                final cleanPhone =
+                                                    _normalizePhone(
+                                                      inv.phone ?? '',
+                                                    );
+                                                return _buildInviteCard(
+                                                  inv,
+                                                  onDirectDelete:
+                                                      cleanPhone.isEmpty
+                                                      ? null
+                                                      : () =>
+                                                            _confirmAndDeleteSingleContact(
+                                                              phone: cleanPhone,
+                                                              contactName:
+                                                                  inv.contactName ??
+                                                                  'Contact',
+                                                            ),
+                                                );
+                                              }
+                                              final boxUserIdx =
+                                                  manualInviteIdx -
+                                                  manualInvites.length;
+                                              if (boxUserIdx <
                                                   boxMatchedUsers.length) {
                                                 return _buildMemberCard(
-                                                  boxMatchedUsers[index],
+                                                  boxMatchedUsers[boxUserIdx],
                                                   isContactMatched: true,
                                                 );
                                               }
                                               final inviteIndex =
-                                                  index -
+                                                  boxUserIdx -
                                                   boxMatchedUsers.length;
                                               if (inviteIndex <
                                                   boxMatchedInvites.length) {
@@ -2870,13 +3045,9 @@ class _AddNetworkSearchScreenState
                       setState(() {
                         _pendingUserIds.clear();
                         _loadingUserIds.clear();
-                        _matchedContactsUsers = null;
                       });
                     }
-                    ref.invalidate(getMatchContactProvider);
-                    await ref.read(
-                      getMatchContactProvider(_searchQuery).future,
-                    );
+                    await _refreshHashedMatchesFromLocal();
                   },
                   child: ListView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -3298,14 +3469,31 @@ class _AddNetworkSearchScreenState
 
     setState(() => _isDeleting = true);
     try {
-      final res = await ref
-          .read(authServiceProvider)
-          .deleteContacts(cleanPhones);
-      if (!mounted) return;
-
       final phoneSet = cleanPhones.toSet();
+      final hashesToRemove = {
+        for (final ph in phoneSet)
+          if (ContactHashHelper.indianMobileRegex.hasMatch(ph))
+            ContactHashHelper.sha256Hex(ph),
+      };
 
       setState(() {
+        _localContactsByHash.removeWhere(
+          (hash, entry) =>
+              hashesToRemove.contains(hash) ||
+              phoneSet.contains(_normalizePhone(entry.phone)),
+        );
+        _manualContactsByHash.removeWhere(
+          (hash, entry) =>
+              hashesToRemove.contains(hash) ||
+              phoneSet.contains(_normalizePhone(entry.phone)),
+        );
+        _manualRegisteredUsers = _manualRegisteredUsers.where((u) {
+          final ph = _normalizePhone(u.phone ?? _phoneByUserId[u.id] ?? '');
+          return !phoneSet.contains(ph);
+        }).toList();
+        _manualInviteList = _manualInviteList
+            .where((item) => !phoneSet.contains(_normalizePhone(item.phone ?? '')))
+            .toList();
         if (_matchedContactsUsers != null) {
           _matchedContactsUsers = _matchedContactsUsers!.where((u) {
             final ph = _normalizePhone(u.phone ?? _phoneByUserId[u.id] ?? '');
@@ -3335,17 +3523,16 @@ class _AddNetworkSearchScreenState
         }
       });
 
-      await _saveInvitedContacts();
-      ref.invalidate(getMatchContactProvider);
+      await Future.wait([_saveInvitedContacts(), _saveLocalContactsState()]);
 
+      if (!mounted) return;
       showSuccessSnackBar(
-        res.message ??
-            (_isHindi
-                ? '${res.deletedCount ?? cleanPhones.length} संपर्क सफलतापूर्वक हटा दिए गए।'
-                : '${res.deletedCount ?? cleanPhones.length} contact(s) deleted successfully.'),
+        _isHindi
+            ? '${cleanPhones.length} संपर्क सफलतापूर्वक हटा दिए गए।'
+            : '${cleanPhones.length} contact(s) deleted successfully.',
       );
     } catch (e) {
-      log('Error deleting contacts: $e');
+      log('Error deleting contacts locally: $e');
       if (!mounted) return;
       showErrorSnackBar(
         _isHindi ? 'संपर्क हटाने में विफल रहा।' : 'Failed to delete contacts.',
@@ -3495,9 +3682,15 @@ class _AddNetworkSearchScreenState
         ChildPendingApprovalHelper.isInvitePending(member.id!);
     final bool isPending =
         status == 'pending' ||
+        status == 'request_sent' ||
         isParentApprovalPending ||
         (member.id != null && _pendingUserIds.contains(member.id));
-    final bool isConnected = status == 'connected';
+    final bool isConnected = status == 'connected' || status == 'friends';
+    final bool isRequestReceived = status == 'request_received';
+    final bool isUnavailable =
+        status == 'unavailable' ||
+        status == 'blocked_by_you' ||
+        status == 'blocked_you';
     final bool isLoading =
         member.id != null && _loadingUserIds.contains(member.id);
 
@@ -3618,51 +3811,49 @@ class _AddNetworkSearchScreenState
                       ),
                     ),
                   ],
-                  if (isContactMatched) ...[
-                    if (isSelectMode) ...[
-                      SizedBox(width: 8.w),
-                      Container(
-                        width: 22.w,
-                        height: 22.w,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
+                  if (isContactMatched && isSelectMode) ...[
+                    SizedBox(width: 8.w),
+                    Container(
+                      width: 22.w,
+                      height: 22.w,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isSelected
+                            ? const Color(0xFF00E676)
+                            : Colors.transparent,
+                        border: Border.all(
                           color: isSelected
                               ? const Color(0xFF00E676)
-                              : Colors.transparent,
-                          border: Border.all(
-                            color: isSelected
-                                ? const Color(0xFF00E676)
-                                : Colors.black26,
-                            width: 1.8,
-                          ),
-                        ),
-                        child: isSelected
-                            ? Icon(
-                                Icons.check,
-                                size: 14.sp,
-                                color: Colors.black87,
-                              )
-                            : null,
-                      ),
-                    ] else ...[
-                      SizedBox(width: 6.w),
-                      InkWell(
-                        onTap: onDirectDelete,
-                        borderRadius: BorderRadius.circular(16.r),
-                        child: Container(
-                          padding: EdgeInsets.all(5.w),
-                          decoration: BoxDecoration(
-                            color: Colors.red.withValues(alpha: 0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.delete_outline_rounded,
-                            size: 17.sp,
-                            color: const Color(0xFFE53935),
-                          ),
+                              : Colors.black26,
+                          width: 1.8,
                         ),
                       ),
-                    ],
+                      child: isSelected
+                          ? Icon(
+                              Icons.check,
+                              size: 14.sp,
+                              color: Colors.black87,
+                            )
+                          : null,
+                    ),
+                  ] else if (!isSelectMode && onDirectDelete != null) ...[
+                    SizedBox(width: 6.w),
+                    InkWell(
+                      onTap: onDirectDelete,
+                      borderRadius: BorderRadius.circular(16.r),
+                      child: Container(
+                        padding: EdgeInsets.all(5.w),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 17.sp,
+                          color: const Color(0xFFE53935),
+                        ),
+                      ),
+                    ),
                   ],
                 ],
               ),
@@ -3735,6 +3926,129 @@ class _AddNetworkSearchScreenState
                                     ],
                                   ),
                                 )
+                              : isUnavailable
+                              ? Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(10.r),
+                                    border: Border.all(
+                                      color: const Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    _isHindi ? 'अनुपलब्ध' : 'Unavailable',
+                                    style: TextStyle(
+                                      color: const Color(0xFF94A3B8),
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12.5.sp,
+                                    ),
+                                  ),
+                                )
+                              : isRequestReceived
+                              ? ElevatedButton(
+                                  onPressed: isLoading
+                                      ? null
+                                      : () async {
+                                          if (member.id == null) return;
+                                          setState(() {
+                                            _loadingUserIds.add(member.id!);
+                                          });
+                                          try {
+                                            final service = ref.read(
+                                              authServiceProvider,
+                                            );
+                                            final res = await service
+                                                .acceptRequest(
+                                                  id: member.id.toString(),
+                                                );
+                                            if (res.parentApprovalRequired ==
+                                                    true &&
+                                                context.mounted) {
+                                              await ChildPendingApprovalHelper.markInvitePending(
+                                                member.id!,
+                                              );
+                                              if (mounted) setState(() {});
+                                              showSuccessSnackBar(
+                                                (res.message != null &&
+                                                        res.message!
+                                                            .trim()
+                                                            .isNotEmpty)
+                                                    ? res.message!
+                                                    : (_isHindi
+                                                          ? 'अनुमति अनुरोध आपके माता-पिता को भेज दिया गया है।'
+                                                          : 'Approval request sent to your parent.'),
+                                              );
+                                            } else if (res.success == true &&
+                                                context.mounted) {
+                                              setState(() {
+                                                member.requestStatus =
+                                                    'connected';
+                                              });
+                                              await _saveLocalContactsState();
+                                              if (!mounted) return;
+                                              ref.invalidate(
+                                                addNetworkSerachProvider,
+                                              );
+                                              showSuccessSnackBar(
+                                                _isHindi
+                                                    ? '$name अब आपके नेटवर्क से जुड़ गए हैं!'
+                                                    : 'You are now connected with $name!',
+                                              );
+                                            } else if (context.mounted &&
+                                                res.message != null &&
+                                                res.message!.isNotEmpty) {
+                                              showErrorSnackBar(res.message!);
+                                            }
+                                          } catch (e) {
+                                            log(e.toString());
+                                            if (context.mounted) {
+                                              showErrorSnackBar(
+                                                _isHindi
+                                                    ? 'अनुरोध स्वीकार करने में विफल रहा।'
+                                                    : 'Failed to accept request.',
+                                              );
+                                            }
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() {
+                                                _loadingUserIds.remove(
+                                                  member.id!,
+                                                );
+                                              });
+                                            }
+                                          }
+                                        },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0B4F4A),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 8.w,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10.r),
+                                    ),
+                                  ),
+                                  child: isLoading
+                                      ? SizedBox(
+                                          width: 16.w,
+                                          height: 16.w,
+                                          child:
+                                              const CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white,
+                                              ),
+                                        )
+                                      : Text(
+                                          _isHindi ? 'स्वीकार करें' : 'Accept',
+                                          style: TextStyle(
+                                            fontSize: 13.sp,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                )
                               : ElevatedButton(
                                   onPressed: isLoading
                                       ? null
@@ -3777,6 +4091,8 @@ class _AddNetworkSearchScreenState
                                                 member.requestStatus =
                                                     'pending';
                                               });
+                                              await _saveLocalContactsState();
+                                              if (!mounted) return;
                                               ref.invalidate(
                                                 addNetworkSerachProvider,
                                               );
@@ -4321,6 +4637,24 @@ class _AddNetworkSearchScreenState
                   child: isSelected
                       ? Icon(Icons.check, size: 14.sp, color: Colors.black87)
                       : null,
+                ),
+              ] else if (onDirectDelete != null) ...[
+                SizedBox(width: 6.w),
+                InkWell(
+                  onTap: onDirectDelete,
+                  borderRadius: BorderRadius.circular(16.r),
+                  child: Container(
+                    padding: EdgeInsets.all(5.w),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 16.sp,
+                      color: const Color(0xFFFF8A80),
+                    ),
+                  ),
                 ),
               ],
             ],

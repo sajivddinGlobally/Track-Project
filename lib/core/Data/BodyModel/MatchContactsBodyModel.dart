@@ -63,3 +63,11 @@ class ContactItem {
         if (phoneHash != null) "phone_hash": phoneHash,
       };
 }
+
+class MatchHashedContactsBodyModel {
+  final List<String> phoneHashes;
+
+  const MatchHashedContactsBodyModel({required this.phoneHashes});
+
+  Map<String, dynamic> toJson() => {"phoneHashes": phoneHashes};
+}

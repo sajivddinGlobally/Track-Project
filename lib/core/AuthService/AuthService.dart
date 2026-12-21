@@ -13,6 +13,7 @@ import 'package:track_loved/core/Data/ResponseModel/AddNetworkSearchResModel.dar
 import 'package:track_loved/core/Data/ResponseModel/ForgetPasswordResMode.dart';
 import 'package:track_loved/core/Data/ResponseModel/ForgotPasswordOtpResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/LoginResModel.dart';
+import 'package:track_loved/core/Data/ResponseModel/PincodeResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/NetworkRequestResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/OtpVerifyResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/RegisterResModel.dart';
@@ -328,6 +329,18 @@ class Authservice {
     }
   }
 
+  Future<MatchContactsResModel> matchHashedContactsData(
+    List<String> phoneHashes,
+  ) async {
+    try {
+      return await api.matchHashedContacts(
+        MatchHashedContactsBodyModel(phoneHashes: phoneHashes),
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   Future<MatchContactsResModel> addManualContactData(
     ManualContactBodyModel body,
   ) async {
@@ -538,6 +551,10 @@ class Authservice {
     return await api.validateAddress(body);
   }
 
+  Future<PincodeResModel> getPincodeDetails(String pincode) async {
+    return await api.getPincodeDetails(pincode.trim());
+  }
+
   Future<Map<String, dynamic>> initBusinessAadhaarVerify({
     String? sessionId,
   }) async {
@@ -615,9 +632,11 @@ class Authservice {
       final response = await api.saveBusinessProfile(body);
       return response;
     } on DioException catch (e) {
-      if (e.response?.data != null && e.response!.data is Map<String, dynamic>) {
+      if (e.response?.data != null &&
+          e.response!.data is Map<String, dynamic>) {
         return BusinessProfileResModel.fromJson(
-            e.response!.data as Map<String, dynamic>);
+          e.response!.data as Map<String, dynamic>,
+        );
       }
       rethrow;
     } catch (e) {
@@ -632,9 +651,11 @@ class Authservice {
       final response = await api.updateBusinessProfile(body);
       return response;
     } on DioException catch (e) {
-      if (e.response?.data != null && e.response!.data is Map<String, dynamic>) {
+      if (e.response?.data != null &&
+          e.response!.data is Map<String, dynamic>) {
         return BusinessProfileResModel.fromJson(
-            e.response!.data as Map<String, dynamic>);
+          e.response!.data as Map<String, dynamic>,
+        );
       }
       rethrow;
     } catch (e) {
@@ -885,7 +906,8 @@ class Authservice {
       final response = await api.withdrawJobApplication(body);
       return response;
     } on DioException catch (e) {
-      if (e.response?.data != null && e.response!.data is Map<String, dynamic>) {
+      if (e.response?.data != null &&
+          e.response!.data is Map<String, dynamic>) {
         return WithdrawApplicationResModel.fromJson(
           e.response!.data as Map<String, dynamic>,
         );

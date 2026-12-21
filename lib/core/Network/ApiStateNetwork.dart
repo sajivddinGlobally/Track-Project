@@ -98,6 +98,7 @@ import '../Data/BodyModel/ChildApprovalDecisionBodyModel.dart';
 import '../Data/ResponseModel/CompleteAdultReconsentResModel.dart';
 import '../Data/BodyModel/ValidateAddressBodyModel.dart';
 import '../Data/ResponseModel/ChildApprovalsResModel.dart';
+import '../Data/ResponseModel/PincodeResModel.dart';
 import '../Data/ResponseModel/ValidateAddressResModel.dart';
 import '../Data/ResponseModel/ChildApprovalDecisionResModel.dart';
 
@@ -170,6 +171,11 @@ abstract class ApiStateNetwork {
   @POST("/api/v1/network/contacts/match")
   Future<MatchContactsResModel> matchContacts(
     @Body() MatchContactsBodyModel body,
+  );
+
+  @POST("/api/v1/network/contacts/match-hashed")
+  Future<MatchContactsResModel> matchHashedContacts(
+    @Body() MatchHashedContactsBodyModel body,
   );
 
   @POST("/api/v1/network/contacts/manual")
@@ -455,5 +461,11 @@ abstract class ApiStateNetwork {
   @Extra(<String, Object>{'suppressErrorSnackbar': true})
   Future<ValidateAddressResModel> validateAddress(
     @Body() ValidateAddressBodyModel body,
+  );
+
+  @GET("/api/v1/pincode/{pincode}")
+  @Extra(<String, Object>{'suppressErrorSnackbar': true})
+  Future<PincodeResModel> getPincodeDetails(
+    @Path("pincode") String pincode,
   );
 }
