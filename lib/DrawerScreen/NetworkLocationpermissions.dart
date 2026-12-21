@@ -649,8 +649,8 @@ class _NetworkLocationPermissionsScreenState
           ),
           content: Text(
             _isHindi
-                ? 'क्या आप $friendName को अपनी लोकेशन देखने की अनुमति देना चाहते हैं?'
-                : 'Do you want to give $friendName permission to view your location?',
+                ? 'जब आप स्पष्ट रूप से लोकेशन की अनुमति देते हैं, तो हम लाइव लोकेशन कोऑर्डिनेट्स, टाइमस्टैम्प, जियोफेंस/बाउंड्री की स्थिति और SOS इमरजेंसी ट्रिगर्स इकट्ठा करेंगे। हम यह जानकारी केवल उन संपर्कों (कॉन्टेक्ट्स) के साथ साझा करेंगे जिन्हें आपने अपनी सुरक्षा के लिए विशेष रूप से अधिकृत किया है।'
+                : 'We will collect Live location coordinates, timestamps, geofence/boundary status, and SOS emergency triggers when you explicitly enable location permissions and share solely with contacts you expressly authorize for your safety purposes.',
             style: TextStyle(fontSize: 14.sp, color: Colors.black87),
           ),
           actionsPadding: EdgeInsets.symmetric(

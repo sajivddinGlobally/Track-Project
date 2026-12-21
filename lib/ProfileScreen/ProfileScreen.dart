@@ -18,6 +18,7 @@ import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/ProfileScreen/provider/getMyProfileProvider.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/UpdateProfileBodyModel.dart';
+import 'package:track_loved/core/Data/ResponseModel/PincodeResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getMyProfileModel.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
@@ -91,6 +92,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _isValidatingPermanentAddress = false;
   String? _currentAddressApiError;
   String? _permanentAddressApiError;
+  final Map<String, PincodeResModel> _pincodeResponseCache = {};
+  final Set<String> _inFlightPincodes = {};
+  bool _isAutoFillingAddress = false;
+  String _lastCurrentCity = '';
+  String _lastCurrentPin = '';
+  String _lastPermanentCity = '';
+  String _lastPermanentPin = '';
 
   static const List<String> _indianStates = [
     'Andhra Pradesh',
@@ -163,11 +171,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   void _syncPermanentAddressWithCurrent() {
     if (_sameAsCurrentAddress) {
-      _permanentAddressController.text = _currentAddressController.text;
-      _permanentCityController.text = _cityController.text;
+      if (_permanentAddressController.text != _currentAddressController.text) {
+        _permanentAddressController.text = _currentAddressController.text;
+      }
+      if (_permanentCityController.text != _cityController.text) {
+        _permanentCityController.text = _cityController.text;
+        _lastPermanentCity = _cityController.text;
+      }
       _selectedPermanentState = _selectedCurrentState;
-      _permanentPincodeController.text = _pincodeController.text;
-      _permanentCountryController.text = _countryController.text;
+      if (_permanentPincodeController.text != _pincodeController.text) {
+        _permanentPincodeController.text = _pincodeController.text;
+        _lastPermanentPin = _pincodeController.text;
+      }
+      if (_permanentCountryController.text != _countryController.text) {
+        _permanentCountryController.text = _countryController.text;
+      }
     }
   }
 
@@ -184,29 +202,51 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     });
     _permanentAddressController.addListener(_validateForm);
     _cityController.addListener(() {
+      if (_isAutoFillingAddress) return;
+      final currentText = _cityController.text;
+      if (currentText == _lastCurrentCity) return;
+      _lastCurrentCity = currentText;
       _syncPermanentAddressWithCurrent();
       _validateForm();
-      _scheduleAddressValidation(isCurrent: true);
+      _scheduleAddressValidation(isCurrent: true, autoFillFromPincode: false);
     });
     _pincodeController.addListener(() {
+      if (_isAutoFillingAddress) return;
+      final currentPin = _pincodeController.text;
+      if (currentPin == _lastCurrentPin) return;
+      _lastCurrentPin = currentPin;
       _syncPermanentAddressWithCurrent();
       _validateForm();
-      _scheduleAddressValidation(isCurrent: true);
+      _scheduleAddressValidation(isCurrent: true, autoFillFromPincode: true);
     });
     _countryController.addListener(() {
       _syncPermanentAddressWithCurrent();
       _validateForm();
     });
     _permanentCityController.addListener(() {
+      if (_isAutoFillingAddress) return;
+      final permCity = _permanentCityController.text;
+      if (permCity == _lastPermanentCity) return;
+      _lastPermanentCity = permCity;
       _validateForm();
       if (!_sameAsCurrentAddress) {
-        _scheduleAddressValidation(isCurrent: false);
+        _scheduleAddressValidation(
+          isCurrent: false,
+          autoFillFromPincode: false,
+        );
       }
     });
     _permanentPincodeController.addListener(() {
+      if (_isAutoFillingAddress) return;
+      final permPin = _permanentPincodeController.text;
+      if (permPin == _lastPermanentPin) return;
+      _lastPermanentPin = permPin;
       _validateForm();
       if (!_sameAsCurrentAddress) {
-        _scheduleAddressValidation(isCurrent: false);
+        _scheduleAddressValidation(
+          isCurrent: false,
+          autoFillFromPincode: true,
+        );
       }
     });
   }
@@ -230,23 +270,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return field == 'pincode' ? error : null;
   }
 
-  void _scheduleAddressValidation({required bool isCurrent}) {
+  void _scheduleAddressValidation({
+    required bool isCurrent,
+    bool autoFillFromPincode = false,
+  }) {
     final timer = isCurrent
         ? _currentAddressDebounce
         : _permanentAddressDebounce;
     timer?.cancel();
 
-    final city = (isCurrent ? _cityController : _permanentCityController).text
-        .trim();
-    final state =
-        (isCurrent ? _selectedCurrentState : _selectedPermanentState)?.trim() ??
-        '';
     final pincode =
         (isCurrent ? _pincodeController : _permanentPincodeController).text
             .trim();
 
-    final isPinComplete = RegExp(r'^[1-9][0-9]{5}$').hasMatch(pincode);
-    if (city.isEmpty || state.isEmpty || !isPinComplete) {
+    final isSixDigits = RegExp(r'^[0-9]{6}$').hasMatch(pincode);
+    if (!isSixDigits) {
       if (mounted) {
         setState(() {
           if (isCurrent) {
@@ -263,12 +301,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return;
     }
 
-    final newTimer = Timer(const Duration(milliseconds: 450), () {
+    // Always reuse cached API response (both valid & invalid) for this pincode
+    // so editing city/district/state never fires duplicate API calls.
+    final cachedRes = _pincodeResponseCache[pincode];
+    if (cachedRes != null) {
+      _applyCachedPincodeResponse(
+        isCurrent: isCurrent,
+        pincode: pincode,
+        res: cachedRes,
+        autoFill: autoFillFromPincode,
+      );
+      return;
+    }
+
+    if (_inFlightPincodes.contains(pincode)) return;
+
+    final newTimer = Timer(const Duration(milliseconds: 400), () {
       _runAddressValidation(
         isCurrent: isCurrent,
-        city: city,
-        state: state,
         pincode: pincode,
+        autoFillFromPincode: autoFillFromPincode,
       );
     });
 
@@ -279,13 +331,139 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  void _applyCachedPincodeResponse({
+    required bool isCurrent,
+    required String pincode,
+    required PincodeResModel res,
+    required bool autoFill,
+  }) {
+    if (res.isValid) {
+      _applyPincodeValidationResult(
+        isCurrent: isCurrent,
+        pincode: pincode,
+        data: res.data!,
+        autoFill: autoFill,
+      );
+    } else {
+      final msg = res.message?.trim().isNotEmpty == true
+          ? res.message!.trim()
+          : (_isHindi
+                ? 'पिन कोड $pincode नहीं मिला।'
+                : 'PIN code $pincode not found.');
+      if (!mounted) return;
+      setState(() {
+        if (isCurrent) {
+          _isValidatingCurrentAddress = false;
+          _isCurrentAddressValid = false;
+          _currentAddressApiError = msg;
+        } else {
+          _isValidatingPermanentAddress = false;
+          _isPermanentAddressValid = false;
+          _permanentAddressApiError = msg;
+        }
+      });
+    }
+  }
+
+  void _applyPincodeValidationResult({
+    required bool isCurrent,
+    required String pincode,
+    required PincodeData data,
+    required bool autoFill,
+  }) {
+    final cityCtrl = isCurrent ? _cityController : _permanentCityController;
+    String? stateVal = isCurrent
+        ? _selectedCurrentState
+        : _selectedPermanentState;
+
+    if (autoFill) {
+      final matchedState = data.matchIndianState(_indianStates);
+      if (matchedState != null) {
+        stateVal = matchedState;
+      }
+    }
+
+    final shouldAutoFillCity = autoFill;
+    final resolvedCity = shouldAutoFillCity && data.displayCity.isNotEmpty
+        ? data.displayCity
+        : cityCtrl.text.trim();
+
+    if (mounted) {
+      _isAutoFillingAddress = true;
+      try {
+        if (isCurrent) {
+          if (stateVal != null) {
+            _selectedCurrentState = stateVal;
+            _stateController.text = stateVal;
+          }
+          if (shouldAutoFillCity && resolvedCity.isNotEmpty) {
+            _cityController.text = resolvedCity;
+            _lastCurrentCity = resolvedCity;
+          }
+          _syncPermanentAddressWithCurrent();
+        } else {
+          if (stateVal != null) {
+            _selectedPermanentState = stateVal;
+          }
+          if (shouldAutoFillCity && resolvedCity.isNotEmpty) {
+            _permanentCityController.text = resolvedCity;
+            _lastPermanentCity = resolvedCity;
+          }
+        }
+      } finally {
+        _isAutoFillingAddress = false;
+      }
+    }
+
+    final stateOk = stateVal != null && data.matchesState(stateVal);
+    final cityOk = resolvedCity.isNotEmpty && data.matchesCity(resolvedCity);
+
+    String? errorMsg;
+    if (!stateOk) {
+      errorMsg = _isHindi
+          ? 'चयनित राज्य इस पते से मेल नहीं खाता ($pincode)'
+          : 'Selected state does not match ($pincode)';
+    } else if (resolvedCity.isNotEmpty && !cityOk) {
+      errorMsg = _isHindi
+          ? 'शहर इस पते से मेल नहीं खाता ($pincode)'
+          : 'City does not match ($pincode)';
+    }
+
+    final isValid = stateOk && cityOk;
+
+    if (!mounted) return;
+    setState(() {
+      if (isCurrent) {
+        _isValidatingCurrentAddress = false;
+        _isCurrentAddressValid = isValid;
+        _currentAddressApiError = isValid ? null : errorMsg;
+      } else {
+        _isValidatingPermanentAddress = false;
+        _isPermanentAddressValid = isValid;
+        _permanentAddressApiError = isValid ? null : errorMsg;
+      }
+    });
+    _validateForm();
+  }
+
   Future<void> _runAddressValidation({
     required bool isCurrent,
-    required String city,
-    required String state,
     required String pincode,
+    required bool autoFillFromPincode,
   }) async {
+    final existingCache = _pincodeResponseCache[pincode];
+    if (existingCache != null) {
+      _applyCachedPincodeResponse(
+        isCurrent: isCurrent,
+        pincode: pincode,
+        res: existingCache,
+        autoFill: autoFillFromPincode,
+      );
+      return;
+    }
+
     if (!mounted) return;
+    _inFlightPincodes.add(pincode);
     setState(() {
       if (isCurrent) {
         _isValidatingCurrentAddress = true;
@@ -299,60 +477,46 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     try {
       final res = await ref
           .read(authServiceProvider)
-          .validateAddressData(city: city, state: state, pincode: pincode);
+          .getPincodeDetails(pincode);
+      _pincodeResponseCache[pincode] = res;
       if (!mounted) return;
 
-      final latestCity =
-          (isCurrent ? _cityController : _permanentCityController).text.trim();
-      final latestState =
-          (isCurrent ? _selectedCurrentState : _selectedPermanentState)
-              ?.trim() ??
-          '';
       final latestPin =
           (isCurrent ? _pincodeController : _permanentPincodeController).text
               .trim();
-      if (latestCity != city || latestState != state || latestPin != pincode) {
-        return;
-      }
+      if (latestPin != pincode) return;
 
-      final valid = res.success == true && res.data?.validAddress == true;
-      setState(() {
-        if (isCurrent) {
-          _isValidatingCurrentAddress = false;
-          _isCurrentAddressValid = valid;
-          _currentAddressApiError = valid
-              ? null
-              : (res.message?.trim().isNotEmpty == true
-                    ? res.message!.trim()
-                    : (_isHindi
-                          ? 'अमान्य शहर, राज्य या पिन कोड'
-                          : 'Invalid city, state or pincode'));
-        } else {
-          _isValidatingPermanentAddress = false;
-          _isPermanentAddressValid = valid;
-          _permanentAddressApiError = valid
-              ? null
-              : (res.message?.trim().isNotEmpty == true
-                    ? res.message!.trim()
-                    : (_isHindi
-                          ? 'अमान्य स्थाई शहर, राज्य या पिन कोड'
-                          : 'Invalid permanent city, state or pincode'));
-        }
-      });
+      _applyCachedPincodeResponse(
+        isCurrent: isCurrent,
+        pincode: pincode,
+        res: res,
+        autoFill: autoFillFromPincode,
+      );
     } on DioException catch (e) {
-      if (!mounted) return;
       final data = e.response?.data;
-      final serverMsg = (data is Map ? data['message']?.toString() : null)
-          ?.trim();
+      final parsed = data is Map
+          ? PincodeResModel.fromJson(Map<String, dynamic>.from(data))
+          : null;
+      if (parsed != null) {
+        _pincodeResponseCache[pincode] = parsed;
+      }
+      if (!mounted) return;
+      final latestPin =
+          (isCurrent ? _pincodeController : _permanentPincodeController).text
+              .trim();
+      if (latestPin != pincode) return;
+
+      final serverMsg = parsed?.message?.trim();
       setState(() {
         if (isCurrent) {
           _isValidatingCurrentAddress = false;
           _isCurrentAddressValid = false;
-          _currentAddressApiError = (serverMsg != null && serverMsg.isNotEmpty)
+          _currentAddressApiError =
+              (serverMsg != null && serverMsg.isNotEmpty)
               ? serverMsg
               : (_isHindi
-                    ? 'अमान्य शहर, राज्य या पिन कोड'
-                    : 'Invalid city, state or pincode');
+                    ? 'पिन कोड $pincode नहीं मिला।'
+                    : 'PIN code $pincode not found.');
         } else {
           _isValidatingPermanentAddress = false;
           _isPermanentAddressValid = false;
@@ -360,8 +524,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               (serverMsg != null && serverMsg.isNotEmpty)
               ? serverMsg
               : (_isHindi
-                    ? 'अमान्य स्थाई शहर, राज्य या पिन कोड'
-                    : 'Invalid permanent city, state or pincode');
+                    ? 'पिन कोड $pincode नहीं मिला।'
+                    : 'PIN code $pincode not found.');
         }
       });
     } catch (_) {
@@ -371,16 +535,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _isValidatingCurrentAddress = false;
           _isCurrentAddressValid = false;
           _currentAddressApiError = _isHindi
-              ? 'पता सत्यापित नहीं हो सका'
-              : 'Could not validate address';
+              ? 'पिन कोड सत्यापित नहीं हो सका'
+              : 'Could not validate PIN code';
         } else {
           _isValidatingPermanentAddress = false;
           _isPermanentAddressValid = false;
           _permanentAddressApiError = _isHindi
-              ? 'स्थाई पता सत्यापित नहीं हो सका'
-              : 'Could not validate permanent address';
+              ? 'स्थाई पिन कोड सत्यापित नहीं हो सका'
+              : 'Could not validate permanent PIN code';
         }
       });
+    } finally {
+      _inFlightPincodes.remove(pincode);
     }
   }
 
@@ -435,6 +601,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _populateUserData(User user) {
+    _isAutoFillingAddress = true;
     _userName = user.name ?? '';
     _userEmail = user.email ?? '';
     _isUserVerified = user.isVerified ?? false;
@@ -548,11 +715,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
 
     if (mounted) {
+      _lastCurrentCity = _cityController.text;
+      _lastCurrentPin = _pincodeController.text;
+      _lastPermanentCity = _permanentCityController.text;
+      _lastPermanentPin = _permanentPincodeController.text;
+      _isAutoFillingAddress = false;
       setState(() {});
       _validateForm();
-      _scheduleAddressValidation(isCurrent: true);
+      _scheduleAddressValidation(isCurrent: true, autoFillFromPincode: false);
       if (!_sameAsCurrentAddress) {
-        _scheduleAddressValidation(isCurrent: false);
+        _scheduleAddressValidation(
+          isCurrent: false,
+          autoFillFromPincode: false,
+        );
       }
     }
   }

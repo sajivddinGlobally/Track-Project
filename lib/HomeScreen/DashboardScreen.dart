@@ -21,6 +21,7 @@ import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/SettingScreen.dart';
 import 'package:track_loved/core/Data/ResponseModel/ChildApprovalsResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getDashboardModel.dart';
+import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/SosSessionStore.dart';
@@ -91,7 +92,11 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   /// runs so each new position also reaches the SOS session.
   void _onSosStarted() {
     if (!mounted) return;
-    if (_locationSub == null) _startLocationUpdates();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      _startLocationUpdates();
+    } else if (_locationSub == null) {
+      _startLocationUpdates();
+    }
   }
 
   void _onFcmDashboardRefresh() {
@@ -151,6 +156,9 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
             await box.put('consent_location_sharing', false);
             await _locationSub?.cancel();
             _locationSub = null;
+            _heartbeatTimer?.cancel();
+            _heartbeatTimer = null;
+            await BackgroundLocationService.stop();
             if (!mounted) return;
             Navigator.pushAndRemoveUntil(
               context,
@@ -194,6 +202,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
         _locationSub = null;
         _heartbeatTimer?.cancel();
         _heartbeatTimer = null;
+        await BackgroundLocationService.stop();
 
         final uBox = Hive.isBoxOpen('userdata')
             ? Hive.box('userdata')
@@ -290,20 +299,80 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   }
 
   Future<void> _doStartLocationUpdates() async {
-    await _locationSub?.cancel();
-    _locationSub = null;
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = null;
     try {
+      final box = Hive.isBoxOpen('userdata')
+          ? Hive.box('userdata')
+          : await SecureHiveHelper.openUserDataBox();
+      final role = box.get('role')?.toString().trim().toLowerCase();
+      if (role == 'company') {
+        await _locationSub?.cancel();
+        _locationSub = null;
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+        await BackgroundLocationService.stop();
+        return;
+      }
+
+      final token = box.get('token')?.toString().trim() ?? '';
+      if (token.isEmpty) {
+        await BackgroundLocationService.stop();
+        return;
+      }
+
       if (!await Geolocator.isLocationServiceEnabled()) return;
       final permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
         return;
       }
-      // iOS shows a normal dialog for "Always". On Android 11+ that choice
-      // opens the system settings page, and the foreground service already
-      // keeps updates running in background with "while using" permission.
+
+      // Android: delegate live tracking & 1-minute heartbeats to the detached
+      // native BackgroundLocationService (stopWithTask="false", START_STICKY)
+      // so location stays active even after swiping the app from Recent Apps.
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await _locationSub?.cancel();
+        _locationSub = null;
+        _heartbeatTimer?.cancel();
+        _heartbeatTimer = null;
+
+        await BackgroundLocationService.start(
+          token: token,
+          sosStartedAtMs: SosSessionStore.activeStartedAtMs(),
+          sosWindowMs: SosSessionStore.trackingWindow.inMilliseconds,
+        );
+
+        final alreadyAskedBg = box.get('bg_location_disclosure_asked') == true;
+        if (!alreadyAskedBg &&
+            !_askedAlwaysPermission &&
+            !await Permission.locationAlways.isGranted) {
+          _askedAlwaysPermission = true;
+          await box.put('bg_location_disclosure_asked', true);
+          if (mounted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) async {
+              if (!mounted) return;
+              await BackgroundLocationService.requestBackgroundLocationWithDisclosure(
+                context,
+                isHindi: _isHindi,
+              );
+              if (mounted) {
+                await BackgroundLocationService.start(
+                  token: token,
+                  sosStartedAtMs: SosSessionStore.activeStartedAtMs(),
+                  sosWindowMs: SosSessionStore.trackingWindow.inMilliseconds,
+                );
+              }
+            });
+          }
+        }
+        return;
+      }
+
+      // iOS / other platforms: keep Geolocator stream with background updates
+      await _locationSub?.cancel();
+      _locationSub = null;
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = null;
+
       if (defaultTargetPlatform == TargetPlatform.iOS &&
           !_askedAlwaysPermission &&
           !await Permission.locationAlways.isGranted) {
@@ -313,7 +382,23 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
       // Fires when the user moves at least 5 metres.
       _locationSub = Geolocator.getPositionStream(
         locationSettings: _buildLocationSettings(),
-      ).listen(_sendLocation);
+      ).listen(
+        _sendLocation,
+        onError: (Object error) {
+          debugPrint('Location stream error: $error');
+          _locationSub?.cancel();
+          _locationSub = null;
+          Future.delayed(const Duration(seconds: 5), () {
+            if (mounted && _locationSub == null) _startLocationUpdates();
+          });
+        },
+        onDone: () {
+          _locationSub = null;
+          Future.delayed(const Duration(seconds: 5), () {
+            if (mounted && _locationSub == null) _startLocationUpdates();
+          });
+        },
+      );
       // Send the starting point once with maximum precision
       try {
         final initPos = await Geolocator.getCurrentPosition(
@@ -349,7 +434,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
               'Sharing precise live location with your trusted network',
           notificationChannelName: 'Location Service',
           enableWakeLock: true,
-          setOngoing: false,
+          setOngoing: true,
         ),
       );
     }
@@ -508,8 +593,11 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
-      // Already streaming (incl. in background): do not restart on every resume.
-      if (_locationSub == null) _startLocationUpdates();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        _startLocationUpdates();
+      } else if (_locationSub == null) {
+        _startLocationUpdates();
+      }
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
         FcmNotificationService.notifyNotificationsRefresh();
       }
