@@ -101,7 +101,7 @@ class _SearchLovedOnesScreenState extends ConsumerState<SearchLovedOnesScreen> {
         ? user.updatedAt!
         : user.updatedAt!.toUtc();
     final diff = now.difference(updateUtc).abs();
-    return diff.inMinutes < 5;
+    return diff.inMinutes < 10;
   }
 
   void _viewLocationOnGoogleMap(LocationSharingUser user) {

@@ -1,6 +1,7 @@
 package com.trackLovedOne
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -27,13 +29,15 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Keeps sending live location updates even when the app is minimized,
- * swiped away from recents, or after a device reboot (when enabled).
+ * Keeps sending live location updates 24/7 even when the app is minimized,
+ * swiped away from recents, screen is off (Doze), or after a device reboot
+ * (when background location is enabled).
  *
- * Uses Android's built-in LocationManager + HttpURLConnection so it runs
- * independently of the Flutter engine / UI isolate with zero extra SDK deps.
+ * Uses Android's built-in LocationManager + AlarmManager watchdog +
+ * HttpURLConnection so it runs independently of the Flutter UI isolate.
  */
 class LocationTrackingService : Service() {
 
@@ -48,15 +52,20 @@ class LocationTrackingService : Service() {
         const val DEFAULT_BASE_URL = "https://api.tracklovedones.com"
         private const val CHANNEL_ID = "geolocator_channel"
         private const val NOTIFICATION_ID = 75419
+        private const val ALARM_REQUEST_CODE = 75420
 
         const val ACTION_START = "com.trackLovedOne.action.START_LOCATION"
+        const val ACTION_HEARTBEAT = "com.trackLovedOne.action.HEARTBEAT_LOCATION"
         const val ACTION_STOP = "com.trackLovedOne.action.STOP_LOCATION"
 
         private const val MIN_TIME_MS = 5_000L
         private const val MIN_DISTANCE_M = 5f
         private const val MIN_SEND_INTERVAL_MS = 3_000L
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
-        private const val HEARTBEAT_SKIP_WINDOW_MS = 50_000L
+        const val ALARM_INTERVAL_MS = 60_000L
+        private const val RESTART_DELAY_MS = 3_000L
+        private const val HEARTBEAT_SKIP_WINDOW_MS = 45_000L
+        private const val STALE_LOCATION_MS = 120_000L
         private const val HTTP_TIMEOUT_MS = 12_000
 
         @Volatile
@@ -106,9 +115,55 @@ class LocationTrackingService : Service() {
             return fine || coarse
         }
 
+        private fun alarmPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, LocationAlarmReceiver::class.java)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            return PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent, flags)
+        }
+
+        fun scheduleNextAlarm(context: Context, delayMs: Long = ALARM_INTERVAL_MS) {
+            if (!isEnabled(context) || !hasLocationPermission(context)) {
+                cancelAlarm(context)
+                return
+            }
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs
+            val pendingIntent = alarmPendingIntent(context)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pendingIntent,
+                    )
+                } else {
+                    alarmManager.set(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pendingIntent,
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to schedule watchdog alarm: ${e.message}")
+            }
+        }
+
+        fun cancelAlarm(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            try {
+                alarmManager.cancel(alarmPendingIntent(context))
+            } catch (_: Exception) {
+            }
+        }
+
         fun startService(context: Context, token: String, baseUrl: String): Boolean {
             if (token.isBlank() || !hasLocationPermission(context)) return false
             saveConfig(context, token, baseUrl)
+            scheduleNextAlarm(context, ALARM_INTERVAL_MS)
             val intent = Intent(context, LocationTrackingService::class.java).apply {
                 action = ACTION_START
             }
@@ -123,6 +178,7 @@ class LocationTrackingService : Service() {
 
         fun stopService(context: Context) {
             clearConfig(context)
+            cancelAlarm(context)
             val intent = Intent(context, LocationTrackingService::class.java).apply {
                 action = ACTION_STOP
             }
@@ -136,10 +192,12 @@ class LocationTrackingService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val uploadInFlight = AtomicBoolean(false)
 
     private var locationManager: LocationManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var updatesRegistered = false
+    private var stoppedIntentionally = false
 
     private var lastSentLocation: Location? = null
     private var lastSentAtMs: Long = 0L
@@ -160,17 +218,13 @@ class LocationTrackingService : Service() {
             if (!isEnabled(this@LocationTrackingService) ||
                 !hasLocationPermission(this@LocationTrackingService)
             ) {
-                stopTrackingAndSelf()
+                stopTrackingAndSelf(cancelWatchdog = true)
                 return
             }
 
-            val elapsed = System.currentTimeMillis() - lastSentAtMs
-            if (elapsed >= HEARTBEAT_SKIP_WINDOW_MS) {
-                val loc = lastSentLocation ?: getBestLastKnownLocation()
-                if (loc != null) {
-                    handleLocation(loc, force = true)
-                }
-            }
+            refreshWakeLock()
+            registerLocationUpdates()
+            performHeartbeatIfDue()
             mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
         }
     }
@@ -179,33 +233,46 @@ class LocationTrackingService : Service() {
         super.onCreate()
         MainApplication.createNotificationChannels(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        acquireWakeLock()
+        refreshWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopTrackingAndSelf()
+            stoppedIntentionally = true
+            stopTrackingAndSelf(cancelWatchdog = true)
             return START_NOT_STICKY
         }
 
         if (!isEnabled(this) || !hasLocationPermission(this)) {
-            stopTrackingAndSelf()
+            stoppedIntentionally = true
+            stopTrackingAndSelf(cancelWatchdog = true)
             return START_NOT_STICKY
         }
 
+        stoppedIntentionally = false
         val promoted = promoteToForeground()
         if (!promoted) {
-            stopTrackingAndSelf()
+            // Keep watchdog scheduled so it can retry when allowed.
+            scheduleNextAlarm(this, ALARM_INTERVAL_MS)
+            stopSelf()
             return START_NOT_STICKY
         }
 
         isRunning = true
+        refreshWakeLock()
         registerLocationUpdates()
+        scheduleNextAlarm(this, ALARM_INTERVAL_MS)
 
-        // Push an initial point right away so the viewer immediately sees live status.
-        val initial = getBestLastKnownLocation()
-        if (initial != null) {
-            handleLocation(initial, force = true)
+        if (intent?.action == ACTION_HEARTBEAT) {
+            performHeartbeatIfDue()
+        } else {
+            // Push an initial point right away so the viewer immediately sees live status.
+            val initial = getBestLastKnownLocation()
+            if (initial != null) {
+                handleLocation(initial, force = true)
+            } else {
+                requestSingleFreshFix()
+            }
         }
 
         mainHandler.removeCallbacks(heartbeatRunnable)
@@ -216,7 +283,10 @@ class LocationTrackingService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the foreground service alive when the user swipes the app away.
+        // Keep the foreground service alive and schedule a safety restart if OEM kills it.
+        if (!stoppedIntentionally && isEnabled(this) && hasLocationPermission(this)) {
+            scheduleNextAlarm(this, RESTART_DELAY_MS)
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -226,10 +296,52 @@ class LocationTrackingService : Service() {
         unregisterLocationUpdates()
         releaseWakeLock()
         executor.shutdownNow()
+        if (!stoppedIntentionally && isEnabled(this) && hasLocationPermission(this)) {
+            scheduleNextAlarm(this, RESTART_DELAY_MS)
+        }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun performHeartbeatIfDue() {
+        val elapsed = System.currentTimeMillis() - lastSentAtMs
+        if (lastSentAtMs > 0L && elapsed < HEARTBEAT_SKIP_WINDOW_MS) {
+            return
+        }
+
+        val loc = getBestLastKnownLocation() ?: lastSentLocation
+        val isStale = loc == null || (System.currentTimeMillis() - loc.time) > STALE_LOCATION_MS
+        if (isStale) {
+            requestSingleFreshFix()
+        }
+        if (loc != null) {
+            handleLocation(loc, force = true)
+        }
+    }
+
+    private fun requestSingleFreshFix() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val manager = locationManager ?: return
+        val provider = when {
+            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> return
+        }
+        try {
+            manager.getCurrentLocation(provider, null, mainExecutor) { fresh ->
+                if (fresh != null) {
+                    handleLocation(fresh, force = true)
+                }
+            }
+        } catch (se: SecurityException) {
+            Log.e(TAG, "getCurrentLocation permission revoked: ${se.message}")
+            stoppedIntentionally = true
+            stopTrackingAndSelf(cancelWatchdog = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "getCurrentLocation failed: ${e.message}")
+        }
+    }
 
     private fun promoteToForeground(): Boolean {
         val notification = buildNotification()
@@ -311,7 +423,8 @@ class LocationTrackingService : Service() {
             }
         } catch (se: SecurityException) {
             Log.e(TAG, "Location permission revoked: ${se.message}")
-            stopTrackingAndSelf()
+            stoppedIntentionally = true
+            stopTrackingAndSelf(cancelWatchdog = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to register location updates: ${e.message}")
         }
@@ -362,26 +475,34 @@ class LocationTrackingService : Service() {
             }
         }
 
-        lastSentLocation = Location(location)
-        lastSentAtMs = now
+        if (executor.isShutdown || !uploadInFlight.compareAndSet(false, true)) return
 
-        val lat = location.latitude
-        val lng = location.longitude
-        if (executor.isShutdown) return
+        val snapshot = Location(location)
+        val lat = snapshot.latitude
+        val lng = snapshot.longitude
 
         executor.execute {
-            sendUserLocation(lat, lng)
-            sendSosLocationIfActive(lat, lng)
+            try {
+                val ok = sendUserLocation(lat, lng)
+                if (ok) {
+                    lastSentLocation = snapshot
+                    lastSentAtMs = System.currentTimeMillis()
+                }
+                sendSosLocationIfActive(lat, lng)
+            } finally {
+                uploadInFlight.set(false)
+            }
         }
     }
 
-    private fun sendUserLocation(lat: Double, lng: Double) {
+    private fun sendUserLocation(lat: Double, lng: Double): Boolean {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val token = prefs.getString(KEY_TOKEN, null)
         val baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
         if (!prefs.getBoolean(KEY_ENABLED, false) || token.isNullOrBlank()) {
-            mainHandler.post { stopTrackingAndSelf() }
-            return
+            stoppedIntentionally = true
+            mainHandler.post { stopTrackingAndSelf(cancelWatchdog = true) }
+            return false
         }
 
         val body = JSONObject().apply {
@@ -403,9 +524,12 @@ class LocationTrackingService : Service() {
         if (code == 401) {
             // Session expired or logged out; stop background tracking cleanly.
             Log.w(TAG, "Received 401 on location update; stopping service")
+            stoppedIntentionally = true
             clearConfig(this)
-            mainHandler.post { stopTrackingAndSelf() }
+            mainHandler.post { stopTrackingAndSelf(cancelWatchdog = true) }
+            return false
         }
+        return code in 200..299
     }
 
     private fun sendSosLocationIfActive(lat: Double, lng: Double) {
@@ -464,8 +588,11 @@ class LocationTrackingService : Service() {
         }
     }
 
-    private fun stopTrackingAndSelf() {
+    private fun stopTrackingAndSelf(cancelWatchdog: Boolean) {
         isRunning = false
+        if (cancelWatchdog) {
+            cancelAlarm(this)
+        }
         mainHandler.removeCallbacks(heartbeatRunnable)
         unregisterLocationUpdates()
         releaseWakeLock()
@@ -483,7 +610,7 @@ class LocationTrackingService : Service() {
         stopSelf()
     }
 
-    private fun acquireWakeLock() {
+    private fun refreshWakeLock() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
             if (wakeLock == null) {
@@ -494,9 +621,8 @@ class LocationTrackingService : Service() {
                     setReferenceCounted(false)
                 }
             }
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(60 * 60 * 1000L) // 1 hour safety cap per start
-            }
+            // Short renewing lease prevents permanent expiry after 1 hour.
+            wakeLock?.acquire(2 * 60 * 1000L)
         } catch (e: Exception) {
             Log.w(TAG, "WakeLock acquire failed: ${e.message}")
         }

@@ -66,7 +66,7 @@ class _LiveLocationMapScreenState extends ConsumerState<LiveLocationMapScreen> {
     if (_updatedAt == null) return false;
     final now = DateTime.now().toUtc();
     final updateUtc = _updatedAt!.isUtc ? _updatedAt! : _updatedAt!.toUtc();
-    return now.difference(updateUtc).abs().inMinutes < 5;
+    return now.difference(updateUtc).abs().inMinutes < 10;
   }
 
   @override
@@ -923,7 +923,7 @@ class _LiveLocationMapScreenState extends ConsumerState<LiveLocationMapScreen> {
 //     if (_updatedAt == null) return false;
 //     final now = DateTime.now().toUtc();
 //     final updateUtc = _updatedAt!.isUtc ? _updatedAt! : _updatedAt!.toUtc();
-//     return now.difference(updateUtc).abs().inMinutes < 5;
+//     return now.difference(updateUtc).abs().inMinutes < 10;
 //   }
 
 //   @override
