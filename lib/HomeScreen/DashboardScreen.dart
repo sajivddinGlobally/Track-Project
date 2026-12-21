@@ -21,6 +21,7 @@ import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/SettingScreen.dart';
 import 'package:track_loved/core/Data/ResponseModel/ChildApprovalsResModel.dart';
 import 'package:track_loved/core/Data/ResponseModel/getDashboardModel.dart';
+import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/FcmNotificationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/SosSessionStore.dart';
@@ -295,15 +296,39 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     try {
+      final box = Hive.isBoxOpen('userdata')
+          ? Hive.box('userdata')
+          : await SecureHiveHelper.openUserDataBox();
+      final role = box.get('role')?.toString().trim().toLowerCase();
+      final consentDisabled = box.get('consent_location_sharing') == false;
+      final token = box.get('token')?.toString().trim() ?? '';
+
+      if (role == 'company' || consentDisabled || token.isEmpty) {
+        await BackgroundLocationService.stop();
+        return;
+      }
+
       if (!await Geolocator.isLocationServiceEnabled()) return;
       final permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
+        await BackgroundLocationService.stop();
         return;
       }
-      // iOS shows a normal dialog for "Always". On Android 11+ that choice
-      // opens the system settings page, and the foreground service already
-      // keeps updates running in background with "while using" permission.
+
+      // On Android, run tracking in the native sticky foreground service so
+      // updates keep flowing even if the user closes or swipes the app away.
+      if (BackgroundLocationService.isSupported) {
+        await BackgroundLocationService.syncSos(
+          activeUntil: SosSessionStore.activeUntil(),
+        );
+        final started = await BackgroundLocationService.start(token: token);
+        unawaited(_promptAndroidBackgroundLocationIfNeeded(box));
+        if (started) return;
+      }
+
+      // iOS shows a normal dialog for "Always" (and fallback if native Android
+      // service could not start).
       if (defaultTargetPlatform == TargetPlatform.iOS &&
           !_askedAlwaysPermission &&
           !await Permission.locationAlways.isGranted) {
@@ -333,6 +358,65 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     }
   }
 
+  /// Prominent disclosure before requesting Android "Allow all the time"
+  /// location permission so tracking continues reliably when app is closed.
+  Future<void> _promptAndroidBackgroundLocationIfNeeded(Box box) async {
+    if (!BackgroundLocationService.isSupported || _askedAlwaysPermission) {
+      return;
+    }
+    _askedAlwaysPermission = true;
+
+    try {
+      if (await Permission.locationAlways.isGranted) return;
+      if (box.get('bg_location_disclosure_shown') == true) return;
+      await box.put('bg_location_disclosure_shown', true);
+
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (!mounted) return;
+
+      final shouldRequest = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16.r),
+          ),
+          title: Text(
+            _isHindi
+                ? 'बैकग्राउंड लोकेशन अनुमति'
+                : 'Allow Background Location',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.sp),
+          ),
+          content: Text(
+            _isHindi
+                ? 'Track Loved आपके भरोसेमंद परिवार/नेटवर्क के साथ लाइव लोकेशन और SOS अलर्ट शेयर रखने के लिए तब भी लोकेशन एक्सेस करता है जब ऐप बंद हो या उपयोग में न हो। कृपया अगली स्क्रीन पर "Allow all the time" चुनें।'
+                : 'Track Loved collects location data even when the app is closed or not in use so your trusted contacts can keep viewing your live location and SOS alerts. Please choose "Allow all the time" on the next screen.',
+            style: TextStyle(fontSize: 14.sp, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(_isHindi ? 'अभी नहीं' : 'Not now'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0B4F4A),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(_isHindi ? 'आगे बढ़ें' : 'Continue'),
+            ),
+          ],
+        ),
+      );
+
+      if (shouldRequest == true) {
+        await Permission.locationAlways.request();
+      }
+    } catch (e) {
+      debugPrint('Background location disclosure failed: $e');
+    }
+  }
+
   LocationSettings _buildLocationSettings() {
     const accuracy = LocationAccuracy.bestForNavigation;
     const distanceFilter = 5; // keep in sync with _minDistanceMeters
@@ -349,7 +433,7 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
               'Sharing precise live location with your trusted network',
           notificationChannelName: 'Location Service',
           enableWakeLock: true,
-          setOngoing: false,
+          setOngoing: true,
         ),
       );
     }
@@ -509,7 +593,13 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
       // Already streaming (incl. in background): do not restart on every resume.
-      if (_locationSub == null) _startLocationUpdates();
+      if (BackgroundLocationService.isSupported) {
+        BackgroundLocationService.isRunning().then((running) {
+          if (!running && mounted) _startLocationUpdates();
+        });
+      } else if (_locationSub == null) {
+        _startLocationUpdates();
+      }
       if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
         FcmNotificationService.notifyNotificationsRefresh();
       }

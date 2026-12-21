@@ -7,6 +7,7 @@ import 'package:hive/hive.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:track_loved/core/AuthService/AuthServiceProvider.dart';
 import 'package:track_loved/core/Data/BodyModel/UpdateConsentsBodyModel.dart';
+import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
 class ActiveConsentsScreen extends ConsumerStatefulWidget {
@@ -301,6 +302,7 @@ class _ActiveConsentsScreenState extends ConsumerState<ActiveConsentsScreen> {
 
   void _stopDeviceLocationTracking() {
     try {
+      BackgroundLocationService.stop();
       final box = Hive.isBoxOpen('userdata') ? Hive.box('userdata') : null;
       if (box != null) {
         box.put('isLocationSharingActive', false);

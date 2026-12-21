@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 
 /// Remembers that this user triggered an SOS.
@@ -28,33 +29,42 @@ class SosSessionStore {
     final box = Hive.isBoxOpen(SecureHiveHelper.boxName)
         ? Hive.box(SecureHiveHelper.boxName)
         : await SecureHiveHelper.openUserDataBox();
-    await box.put(_kActiveSosStartedAt, DateTime.now().toIso8601String());
+    final now = DateTime.now();
+    await box.put(_kActiveSosStartedAt, now.toIso8601String());
     if (sosId != null && sosId.isNotEmpty) {
       await box.put(_kActiveSosId, sosId);
     } else {
       await box.delete(_kActiveSosId);
     }
+    await BackgroundLocationService.syncSos(
+      activeUntil: now.add(trackingWindow),
+    );
     sosStartedNotifier.value++;
   }
 
-  static bool isActive() {
-    if (!Hive.isBoxOpen(SecureHiveHelper.boxName)) return false;
+  static DateTime? activeUntil() {
+    if (!Hive.isBoxOpen(SecureHiveHelper.boxName)) return null;
     final box = Hive.box(SecureHiveHelper.boxName);
     final startedAt = DateTime.tryParse(
       box.get(_kActiveSosStartedAt)?.toString() ?? '',
     );
-    if (startedAt == null) return false;
-    if (DateTime.now().difference(startedAt) > trackingWindow) {
+    if (startedAt == null) return null;
+    final until = startedAt.add(trackingWindow);
+    if (DateTime.now().isAfter(until)) {
       clear();
-      return false;
+      return null;
     }
-    return true;
+    return until;
   }
 
+  static bool isActive() => activeUntil() != null;
+
   static void clear() {
-    if (!Hive.isBoxOpen(SecureHiveHelper.boxName)) return;
-    final box = Hive.box(SecureHiveHelper.boxName);
-    box.delete(_kActiveSosId);
-    box.delete(_kActiveSosStartedAt);
+    if (Hive.isBoxOpen(SecureHiveHelper.boxName)) {
+      final box = Hive.box(SecureHiveHelper.boxName);
+      box.delete(_kActiveSosId);
+      box.delete(_kActiveSosStartedAt);
+    }
+    BackgroundLocationService.syncSos(activeUntil: null);
   }
 }

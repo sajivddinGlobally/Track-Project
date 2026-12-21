@@ -753,16 +753,20 @@ class _LiveLocationMapScreenState extends ConsumerState<LiveLocationMapScreen> {
                                   size: 10.sp,
                                   color: _isLive
                                       ? const Color(0xFF2E7D32)
-                                      : Colors.grey,
+                                      : (_updatedAt != null
+                                            ? const Color(0xFFEF6C00)
+                                            : Colors.grey),
                                 ),
                                 SizedBox(width: 6.w),
                                 Text(
-                                  '${_isLive ? (_hi ? 'लाइव सक्रिय' : 'Live Active') : (_hi ? 'ऑफलाइन' : 'Offline')}'
+                                  '${_isLive ? (_hi ? 'लाइव सक्रिय' : 'Live Active') : (_updatedAt != null ? (_hi ? 'आखिरी बार देखा' : 'Last Seen') : (_hi ? 'ऑफलाइन' : 'Offline'))}'
                                   ' • ${_timeText(_updatedAt)}',
                                   style: TextStyle(
                                     color: _isLive
                                         ? const Color(0xFF2E7D32)
-                                        : Colors.grey,
+                                        : (_updatedAt != null
+                                              ? const Color(0xFFEF6C00)
+                                              : Colors.grey),
                                     fontSize: 12.sp,
                                     fontWeight: FontWeight.bold,
                                   ),

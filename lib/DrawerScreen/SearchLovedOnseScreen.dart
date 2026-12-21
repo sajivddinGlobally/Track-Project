@@ -924,7 +924,7 @@ class _SearchLovedOnesScreenState extends ConsumerState<SearchLovedOnesScreen> {
     final canViewMap = hasAccess && hasCoordinates;
     final statusColor = isActive
         ? const Color(0xFF2E7D32)
-        : const Color(0xFFC62828);
+        : (hasAccess ? const Color(0xFFEF6C00) : const Color(0xFFC62828));
 
     return Container(
       margin: EdgeInsets.only(bottom: 12.h),
@@ -1025,13 +1025,17 @@ class _SearchLovedOnesScreenState extends ConsumerState<SearchLovedOnesScreen> {
                                   ? (_isHindi
                                         ? 'स्थान सक्रिय (लाइव)'
                                         : 'Location Active (Live)')
-                                  : (user.updatedAt != null
+                                  : (!hasAccess
                                         ? (_isHindi
-                                              ? 'स्थान निष्क्रिय (${_formatDateTime(user.updatedAt)})'
-                                              : 'Location Inactive (${_formatDateTime(user.updatedAt)})')
-                                        : (_isHindi
-                                              ? 'स्थान निष्क्रिय'
-                                              : 'Location Inactive')),
+                                              ? 'स्थान साझा बंद'
+                                              : 'Location Sharing Off')
+                                        : (user.updatedAt != null
+                                              ? (_isHindi
+                                                    ? 'साझा चालू • आखिरी बार (${_formatDateTime(user.updatedAt)})'
+                                                    : 'Sharing Enabled • Last seen (${_formatDateTime(user.updatedAt)})')
+                                              : (_isHindi
+                                                    ? 'साझा चालू • अपडेट का इंतजार'
+                                                    : 'Sharing Enabled • Waiting for update'))),
                               style: TextStyle(
                                 fontSize: 11.5.sp,
                                 fontWeight: FontWeight.w500,
