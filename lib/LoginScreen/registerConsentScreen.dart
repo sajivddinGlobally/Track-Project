@@ -9,6 +9,7 @@ import 'package:track_loved/HomeScreen/DashboardScreen.dart';
 import 'package:track_loved/LoginScreen/LoginScreen.dart';
 import 'package:track_loved/ProfileScreen/ProfileScreen.dart';
 import 'package:track_loved/SettingScreen/PrivacyPolicyViewerScreen.dart';
+import 'package:track_loved/core/Utils/BackgroundLocationService.dart';
 import 'package:track_loved/core/Utils/SecureHiveHelper.dart';
 import 'package:track_loved/core/Utils/showMessage.dart';
 
@@ -24,6 +25,7 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
     with WidgetsBindingObserver {
   bool _agreedToTerms = false;
   bool _isRequestingPermissions = false;
+  bool _isRunningPostPrompts = false;
 
   late final TapGestureRecognizer _termsRecognizer;
   late final TapGestureRecognizer _privacyRecognizer;
@@ -52,7 +54,9 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed &&
+        !_isRequestingPermissions &&
+        !_isRunningPostPrompts) {
       _checkIfPermissionsNowGranted();
     }
   }
@@ -105,13 +109,20 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
           statuses[Permission.contacts]?.isPermanentlyDenied ?? false;
 
       if (isLocationGranted && isContactsGranted) {
+        final box = Hive.isBoxOpen('userdata')
+            ? Hive.box('userdata')
+            : await SecureHiveHelper.openUserDataBox();
         try {
-          final box = Hive.isBoxOpen('userdata')
-              ? Hive.box('userdata')
-              : await SecureHiveHelper.openUserDataBox();
           await box.put('consent_contacts_sharing', true);
           await box.put('consent_phone_sharing', true);
         } catch (_) {}
+
+        final role = box.get('role')?.toString().trim().toLowerCase();
+        if (BackgroundLocationService.isSupported && role != 'company') {
+          await _promptAndroidBackgroundLocationIfNeeded(box);
+          await _promptIgnoreBatteryOptimizationsIfNeeded(box);
+        }
+
         if (mounted) {
           showSuccessSnackBar(
             "All mandatory permissions granted successfully.",
@@ -143,11 +154,157 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
     }
   }
 
+  /// Prominent disclosure before requesting Android "Allow all the time"
+  /// location permission right during the permission onboarding flow.
+  Future<void> _promptAndroidBackgroundLocationIfNeeded(Box box) async {
+    if (!BackgroundLocationService.isSupported || !mounted) return;
+    try {
+      final hasAlways = await Permission.locationAlways.isGranted;
+      final disclosureShown = box.get('bg_location_disclosure_shown') == true;
+      if (hasAlways || disclosureShown) return;
+      await box.put('bg_location_disclosure_shown', true);
+
+      if (!mounted) return;
+      final shouldRequest = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF0F3D38),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16.r),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1),
+          ),
+          title: Text(
+            'Allow Background Location',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 17.sp,
+            ),
+          ),
+          content: Text(
+            'Track Loved collects location data even when the app is closed or not in use so your trusted contacts can keep viewing your live location and SOS alerts. Please choose "Allow all the time" on the next screen.',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 14.sp,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text(
+                'Not now',
+                style: TextStyle(color: Colors.white54),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD4AF37),
+                foregroundColor: const Color(0xFF072420),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text(
+                'Continue',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (shouldRequest == true) {
+        await Permission.locationAlways.request();
+      }
+    } catch (e) {
+      log('Background location disclosure failed: $e');
+    }
+  }
+
+  /// Asks Android users to disable battery optimization so Doze mode and OEM
+  /// battery savers do not stop live location sharing after 10-15 minutes.
+  Future<void> _promptIgnoreBatteryOptimizationsIfNeeded(Box box) async {
+    if (!BackgroundLocationService.isSupported || !mounted) return;
+    try {
+      if (await Permission.ignoreBatteryOptimizations.isGranted) return;
+      if (box.get('battery_opt_prompt_shown') == true) return;
+      await box.put('battery_opt_prompt_shown', true);
+
+      if (!mounted) return;
+      final allowUnrestricted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF0F3D38),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16.r),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1),
+          ),
+          title: Text(
+            'Keep Sharing Running 24 Hours',
+            style: TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 17.sp,
+            ),
+          ),
+          content: Text(
+            'To keep live location sharing active for 24 hours even after closing the app, please allow Track Loved to ignore battery optimizations (Unrestricted).',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 14.sp,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text(
+                'Not now',
+                style: TextStyle(color: Colors.white54),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD4AF37),
+                foregroundColor: const Color(0xFF072420),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text(
+                'Allow',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (allowUnrestricted == true) {
+        await Permission.ignoreBatteryOptimizations.request();
+      }
+    } catch (e) {
+      log('Battery optimization prompt failed: $e');
+    }
+  }
+
   Future<void> _checkIfPermissionsNowGranted() async {
     final locationStatus = await Permission.location.status;
     final contactsStatus = await Permission.contacts.status;
 
     if (locationStatus.isGranted && contactsStatus.isGranted) {
+      _isRunningPostPrompts = true;
+      try {
+        final box = Hive.isBoxOpen('userdata')
+            ? Hive.box('userdata')
+            : await SecureHiveHelper.openUserDataBox();
+        final role = box.get('role')?.toString().trim().toLowerCase();
+        if (BackgroundLocationService.isSupported && role != 'company') {
+          await _promptAndroidBackgroundLocationIfNeeded(box);
+          await _promptIgnoreBatteryOptimizationsIfNeeded(box);
+        }
+      } finally {
+        _isRunningPostPrompts = false;
+      }
       if (mounted) {
         showSuccessSnackBar("All mandatory permissions verified successfully.");
         _navigateToNextScreen();
@@ -389,9 +546,9 @@ class _RegistrationConsentScreenState extends State<RegistrationConsentScreen>
 
                     _buildConsentCard(
                       icon: Icons.location_on_outlined,
-                      title: 'Precise Location',
+                      title: 'Precise & Background Location',
                       description:
-                          'Enable real-time live location sharing to track and locate your family circle.',
+                          'Enable real-time live location sharing (including when the app is closed) to track and locate your family circle.',
                     ),
                     SizedBox(height: 14.h),
 

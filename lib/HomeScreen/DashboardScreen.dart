@@ -323,7 +323,6 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
           activeUntil: SosSessionStore.activeUntil(),
         );
         final started = await BackgroundLocationService.start(token: token);
-        unawaited(_promptAndroidBackgroundLocationIfNeeded(box));
         if (started) return;
       }
 
@@ -355,122 +354,6 @@ class _DynamicDashboardScreenState extends ConsumerState<DynamicDashboardScreen>
       _startHeartbeatTimer();
     } catch (e) {
       debugPrint('Location stream failed: $e');
-    }
-  }
-
-  /// Prominent disclosure before requesting Android "Allow all the time"
-  /// location permission so tracking continues reliably when app is closed.
-  Future<void> _promptAndroidBackgroundLocationIfNeeded(Box box) async {
-    if (!BackgroundLocationService.isSupported || _askedAlwaysPermission) {
-      return;
-    }
-    _askedAlwaysPermission = true;
-
-    try {
-      final hasAlways = await Permission.locationAlways.isGranted;
-      final disclosureShown = box.get('bg_location_disclosure_shown') == true;
-      if (!hasAlways && !disclosureShown) {
-        await box.put('bg_location_disclosure_shown', true);
-
-        await Future<void>.delayed(const Duration(milliseconds: 600));
-        if (!mounted) return;
-
-        final shouldRequest = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16.r),
-            ),
-            title: Text(
-              _isHindi
-                  ? 'बैकग्राउंड लोकेशन अनुमति'
-                  : 'Allow Background Location',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.sp),
-            ),
-            content: Text(
-              _isHindi
-                  ? 'Track Loved आपके भरोसेमंद परिवार/नेटवर्क के साथ लाइव लोकेशन और SOS अलर्ट शेयर रखने के लिए तब भी लोकेशन एक्सेस करता है जब ऐप बंद हो या उपयोग में न हो। कृपया अगली स्क्रीन पर "Allow all the time" चुनें।'
-                  : 'Track Loved collects location data even when the app is closed or not in use so your trusted contacts can keep viewing your live location and SOS alerts. Please choose "Allow all the time" on the next screen.',
-              style: TextStyle(fontSize: 14.sp, height: 1.4),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(_isHindi ? 'अभी नहीं' : 'Not now'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0B4F4A),
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text(_isHindi ? 'आगे बढ़ें' : 'Continue'),
-              ),
-            ],
-          ),
-        );
-
-        if (shouldRequest == true) {
-          await Permission.locationAlways.request();
-        }
-      }
-    } catch (e) {
-      debugPrint('Background location disclosure failed: $e');
-    }
-
-    await _promptIgnoreBatteryOptimizationsIfNeeded(box);
-  }
-
-  /// Asks Android users to disable battery optimization so Doze mode and OEM
-  /// battery savers do not stop live location sharing after 10-15 minutes.
-  Future<void> _promptIgnoreBatteryOptimizationsIfNeeded(Box box) async {
-    if (!BackgroundLocationService.isSupported || !mounted) return;
-    try {
-      if (await Permission.ignoreBatteryOptimizations.isGranted) return;
-      if (box.get('battery_opt_prompt_shown') == true) return;
-      await box.put('battery_opt_prompt_shown', true);
-
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (!mounted) return;
-
-      final allowUnrestricted = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16.r),
-          ),
-          title: Text(
-            _isHindi ? 'बैटरी सेवर बंद रखें' : 'Keep Sharing Running 24 Hours',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.sp),
-          ),
-          content: Text(
-            _isHindi
-                ? 'ऐप बंद होने के बाद भी 24 घंटे लाइव लोकेशन चलती रहे, इसके लिए कृपया बैटरी उपयोग को "Unrestricted / No restrictions" पर सेट करें।'
-                : 'To keep live location sharing active for 24 hours even after closing the app, please allow Track Loved to ignore battery optimizations (Unrestricted).',
-            style: TextStyle(fontSize: 14.sp, height: 1.4),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(_isHindi ? 'अभी नहीं' : 'Not now'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0B4F4A),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(_isHindi ? 'अनुमति दें' : 'Allow'),
-            ),
-          ],
-        ),
-      );
-
-      if (allowUnrestricted == true) {
-        await Permission.ignoreBatteryOptimizations.request();
-      }
-    } catch (e) {
-      debugPrint('Battery optimization prompt failed: $e');
     }
   }
 
